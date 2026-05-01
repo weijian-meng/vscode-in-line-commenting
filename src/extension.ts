@@ -188,24 +188,9 @@ function refreshDecorations(comments: InlineComment[], workspaceRoot: string | u
   }
 }
 
-// ─── Panel HTML ───────────────────────────────────────────────────────────────
+// ─── Comments View HTML ───────────────────────────────────────────────────────
 
-let commentsPanel: vscode.WebviewPanel | undefined;
-
-function getOrCreatePanel(): vscode.WebviewPanel {
-  if (commentsPanel) {
-    commentsPanel.reveal(vscode.ViewColumn.Beside);
-    return commentsPanel;
-  }
-  commentsPanel = vscode.window.createWebviewPanel(
-    'inlineComments',
-    'Inline Comments',
-    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-    { enableScripts: true, retainContextWhenHidden: true }
-  );
-  commentsPanel.onDidDispose(() => { commentsPanel = undefined; });
-  return commentsPanel;
-}
+const COMMENTS_VIEW_ID = 'inlineComments.commentsView';
 
 function buildDraftCard(draft: Draft): string {
   return `
@@ -491,6 +476,7 @@ ${draftHtml}
 ${cardsHtml}
 <script>
   const vscodeApi = acquireVsCodeApi();
+  document.getElementById('draft-text')?.focus();
 
   // ── Resolve state helper (optimistic DOM update) ──
   function applyResolvedState(card, resolved) {
@@ -676,7 +662,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   let comments = loadComments(storageRoot, workspaceRoot);
   let currentDraft: Draft | undefined;
-  let panelHandlerRegistered = false;
+  let commentsView: vscode.WebviewView | undefined;
 
   refreshDecorations(comments, workspaceRoot);
 
@@ -694,95 +680,123 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  function openOrRefreshPanel(draft?: Draft): void {
-    currentDraft = draft;
-
-    const panel = getOrCreatePanel();
+  function renderCommentsView(): void {
+    if (!commentsView) {
+      return;
+    }
     const compactPanel = vscode.workspace
       .getConfiguration('inlineComment')
       .get<boolean>('compactPanel', false);
-    panel.webview.html = buildPanelHtml(comments, currentDraft, compactPanel);
+    commentsView.webview.html = buildPanelHtml(comments, currentDraft, compactPanel);
+  }
 
-    if (!panelHandlerRegistered) {
-      panelHandlerRegistered = true;
+  async function revealCommentsView(preserveFocus = false): Promise<void> {
+    if (commentsView) {
+      commentsView.show(preserveFocus);
+      renderCommentsView();
+      return;
+    }
+    await vscode.commands.executeCommand(`${COMMENTS_VIEW_ID}.focus`);
+    renderCommentsView();
+  }
 
-      panel.onDidDispose(() => {
-        panelHandlerRegistered = false;
+  async function handleCommentsMessage(msg: Record<string, unknown>): Promise<void> {
+    switch (msg.action) {
+      case 'navigate': {
+        const comment = comments.find(c => c.id === msg.commentId);
+        if (comment) {
+          await navigateTo(comment, workspaceRoot);
+        }
+        break;
+      }
+
+      case 'submitDraft': {
+        if (!currentDraft) { break; }
+        const newComment: InlineComment = {
+          id: crypto.randomUUID(),
+          filePath: currentDraft.filePath,
+          startLine: currentDraft.startLine,
+          startChar: currentDraft.startChar,
+          endLine: currentDraft.endLine,
+          endChar: currentDraft.endChar,
+          selectedText: currentDraft.selectedText,
+          text: msg.text as string,
+          timestamp: new Date().toISOString(),
+          resolved: false,
+        };
+        comments = [...comments, newComment];
+        currentDraft = undefined;
+        saveComments(storageRoot, workspaceRoot, comments);
+        refreshDecorations(comments, workspaceRoot);
+        renderCommentsView();
+        break;
+      }
+
+      case 'cancelDraft': {
+        currentDraft = undefined;
+        renderCommentsView();
+        break;
+      }
+
+      case 'resolve': {
+        comments = comments.map(c =>
+          c.id === msg.commentId ? { ...c, resolved: msg.resolved as boolean } : c
+        );
+        saveComments(storageRoot, workspaceRoot, comments);
+        refreshDecorations(comments, workspaceRoot);
+        // The webview updates this optimistically in place.
+        break;
+      }
+
+      case 'edit': {
+        comments = comments.map(c =>
+          c.id === msg.commentId ? { ...c, text: msg.text as string, editedAt: new Date().toISOString() } : c
+        );
+        saveComments(storageRoot, workspaceRoot, comments);
+        refreshDecorations(comments, workspaceRoot);
+        // The webview updates this optimistically in place.
+        break;
+      }
+
+      case 'delete': {
+        comments = comments.filter(c => c.id !== msg.commentId);
+        saveComments(storageRoot, workspaceRoot, comments);
+        refreshDecorations(comments, workspaceRoot);
+        // The webview removes the card optimistically in place.
+        break;
+      }
+    }
+  }
+
+  class CommentsViewProvider implements vscode.WebviewViewProvider {
+    resolveWebviewView(webviewView: vscode.WebviewView): void {
+      commentsView = webviewView;
+      webviewView.webview.options = { enableScripts: true };
+      renderCommentsView();
+
+      webviewView.onDidDispose(() => {
+        if (commentsView === webviewView) {
+          commentsView = undefined;
+        }
         currentDraft = undefined;
       });
 
-      panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
-        switch (msg.action) {
-          case 'navigate': {
-            const comment = comments.find(c => c.id === msg.commentId);
-            if (comment) {
-              await navigateTo(comment, workspaceRoot);
-            }
-            break;
-          }
-
-          case 'submitDraft': {
-            if (!currentDraft) { break; }
-            const newComment: InlineComment = {
-              id: crypto.randomUUID(),
-              filePath: currentDraft.filePath,
-              startLine: currentDraft.startLine,
-              startChar: currentDraft.startChar,
-              endLine: currentDraft.endLine,
-              endChar: currentDraft.endChar,
-              selectedText: currentDraft.selectedText,
-              text: msg.text as string,
-              timestamp: new Date().toISOString(),
-              resolved: false,
-            };
-            comments = [...comments, newComment];
-            saveComments(storageRoot, workspaceRoot, comments);
-            refreshDecorations(comments, workspaceRoot);
-            openOrRefreshPanel(); // clears draft
-            break;
-          }
-
-          case 'cancelDraft': {
-            openOrRefreshPanel(); // clears draft
-            break;
-          }
-
-          case 'resolve': {
-            comments = comments.map(c =>
-              c.id === msg.commentId ? { ...c, resolved: msg.resolved as boolean } : c
-            );
-            saveComments(storageRoot, workspaceRoot, comments);
-            refreshDecorations(comments, workspaceRoot);
-            // No openOrRefreshPanel() — webview updates in place
-            break;
-          }
-
-          case 'edit': {
-            comments = comments.map(c =>
-              c.id === msg.commentId ? { ...c, text: msg.text as string, editedAt: new Date().toISOString() } : c
-            );
-            saveComments(storageRoot, workspaceRoot, comments);
-            refreshDecorations(comments, workspaceRoot);
-            // No openOrRefreshPanel() — webview updates in place
-            break;
-          }
-
-          case 'delete': {
-            comments = comments.filter(c => c.id !== msg.commentId);
-            saveComments(storageRoot, workspaceRoot, comments);
-            refreshDecorations(comments, workspaceRoot);
-            // No openOrRefreshPanel() — webview updates in place
-            break;
-          }
-        }
-      });
+      webviewView.webview.onDidReceiveMessage(handleCommentsMessage);
     }
   }
 
   context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(
+      COMMENTS_VIEW_ID,
+      new CommentsViewProvider(),
+      { webviewOptions: { retainContextWhenHidden: true } }
+    )
+  );
+
+  context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('inlineComment.compactPanel') && commentsPanel) {
-        openOrRefreshPanel(currentDraft);
+      if (e.affectsConfiguration('inlineComment.compactPanel')) {
+        renderCommentsView();
       }
     })
   );
@@ -801,13 +815,13 @@ export function activate(context: vscode.ExtensionContext): void {
       comments = comments.map(c => c.id === id ? { ...c, resolved: !c.resolved } : c);
       saveComments(storageRoot, workspaceRoot, comments);
       refreshDecorations(comments, workspaceRoot);
-      if (commentsPanel) { openOrRefreshPanel(); }
+      renderCommentsView();
     }),
     vscode.commands.registerCommand('inlineComment.deleteById', ({ id }: { id: string }) => {
       comments = comments.filter(c => c.id !== id);
       saveComments(storageRoot, workspaceRoot, comments);
       refreshDecorations(comments, workspaceRoot);
-      if (commentsPanel) { openOrRefreshPanel(); }
+      renderCommentsView();
     })
   );
 
@@ -834,7 +848,8 @@ export function activate(context: vscode.ExtensionContext): void {
       };
       // Collapse selection so keypresses don't accidentally modify the editor
       editor.selection = new vscode.Selection(selection.start, selection.start);
-      openOrRefreshPanel(draft);
+      currentDraft = draft;
+      void revealCommentsView();
     })
   );
 
@@ -845,9 +860,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (updated) {
         comments = updated;
         refreshDecorations(comments, workspaceRoot);
-        if (commentsPanel) {
-          openOrRefreshPanel();
-        }
+        renderCommentsView();
       }
     })
   );
@@ -855,7 +868,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // ── Show All ──
   context.subscriptions.push(
     vscode.commands.registerCommand('inlineComment.showAll', () => {
-      openOrRefreshPanel();
+      currentDraft = undefined;
+      void revealCommentsView();
     })
   );
 
@@ -872,9 +886,8 @@ export function activate(context: vscode.ExtensionContext): void {
         saveComments(storageRoot, workspaceRoot, comments);
         refreshDecorations(comments, workspaceRoot);
         vscode.window.showInformationMessage('All comments cleared.');
-        if (commentsPanel) {
-          openOrRefreshPanel();
-        }
+        currentDraft = undefined;
+        renderCommentsView();
       }
     })
   );
