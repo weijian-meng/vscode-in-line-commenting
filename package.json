@@ -24,7 +24,12 @@
     "inline"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:inlineComment.addComment",
+    "onCommand:inlineComment.deleteComment",
+    "onCommand:inlineComment.showAll",
+    "onCommand:inlineComment.clearAll",
+    "onCommand:inlineComment.toggleCompactPanel"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -49,8 +54,23 @@
         "command": "inlineComment.clearAll",
         "title": "Clear All Comments",
         "category": "Inline Comment"
+      },
+      {
+        "command": "inlineComment.toggleCompactPanel",
+        "title": "Toggle Compact Comment Panel",
+        "category": "Inline Comment"
       }
     ],
+    "configuration": {
+      "title": "Inline Comment",
+      "properties": {
+        "inlineComment.compactPanel": {
+          "type": "boolean",
+          "default": false,
+          "description": "Use a denser layout in the inline comments panel."
+        }
+      }
+    },
     "menus": {
       "editor/context": [
         {

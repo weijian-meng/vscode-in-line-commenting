@@ -103,11 +103,17 @@ function saveComments(storageRoot: string, workspaceRoot: string | undefined, co
 }
 
 // Resolve a stored filePath to an absolute path on disk.
-function resolveFilePath(filePath: string, workspaceRoot: string | undefined): string {
+function resolveFilePath(filePath: string | undefined, workspaceRoot: string | undefined): string | undefined {
+  if (!filePath) {
+    return undefined;
+  }
   if (path.isAbsolute(filePath)) {
     return filePath;
   }
-  return path.join(workspaceRoot!, filePath);
+  if (!workspaceRoot) {
+    return filePath;
+  }
+  return path.join(workspaceRoot, filePath);
 }
 
 // Convert an absolute file path to the form stored in the JSON.
@@ -254,7 +260,7 @@ function buildCommentCard(c: InlineComment): string {
 </div>`;
 }
 
-function buildPanelHtml(comments: InlineComment[], draft?: Draft): string {
+function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, compactPanel: boolean): string {
   const sorted = [...comments].sort(
     (a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine
   );
@@ -351,6 +357,14 @@ function buildPanelHtml(comments: InlineComment[], draft?: Draft): string {
     flex-wrap: wrap;
     line-height: 1.5;
   }
+  body.compact-layout .comment-body {
+    padding-left: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 5px;
+    row-gap: 1px;
+    align-items: baseline;
+  }
   .sel-text {
     font-style: italic;
     color: var(--vscode-descriptionForeground);
@@ -362,6 +376,11 @@ function buildPanelHtml(comments: InlineComment[], draft?: Draft): string {
     max-width: 100px;
     flex-shrink: 0;
   }
+  body.compact-layout .sel-text {
+    display: block;
+    grid-column: 1 / -1;
+    max-width: 100%;
+  }
   .comment-text {
     font-size: 12px;
     font-weight: 500;
@@ -369,6 +388,16 @@ function buildPanelHtml(comments: InlineComment[], draft?: Draft): string {
     color: var(--vscode-foreground);
     flex: 1;
     min-width: 40px;
+  }
+  body.compact-layout .comment-text {
+    display: block;
+    grid-column: 1;
+    min-width: 0;
+    width: 100%;
+  }
+  body.compact-layout .card-meta {
+    grid-column: 2;
+    margin-left: 0;
   }
   .card-meta {
     font-size: 10px;
@@ -456,7 +485,7 @@ function buildPanelHtml(comments: InlineComment[], draft?: Draft): string {
   .btn-secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
 </style>
 </head>
-<body>
+<body${compactPanel ? ' class="compact-layout"' : ''}>
 <h2>Comments (${comments.length})</h2>
 ${draftHtml}
 ${cardsHtml}
@@ -547,7 +576,7 @@ ${cardsHtml}
       const commentBody = document.querySelector('.comment-body[data-id="' + id + '"]');
       if (editArea && commentBody) {
         editArea.style.display = 'none';
-        commentBody.style.display = 'flex';
+        commentBody.style.display = '';
       }
     });
   });
@@ -563,19 +592,20 @@ ${cardsHtml}
       const commentBody = document.querySelector('.comment-body[data-id="' + id + '"]');
       const commentText = commentBody?.querySelector('.comment-text');
       if (commentText) { commentText.textContent = newText; }
-      const meta = commentBody?.querySelector('.card-meta');
-      if (meta && !meta.querySelector('.edited-badge')) {
+      const card = commentBody?.closest('.card');
+      card?.querySelectorAll('.card-meta').forEach(meta => {
+        if (meta.querySelector('.edited-badge')) { return; }
         const sep = document.createTextNode(' \u00b7 ');
         const badge = document.createElement('span');
         badge.className = 'edited-badge';
         badge.textContent = 'edited';
         meta.appendChild(sep);
         meta.appendChild(badge);
-      }
+      });
       const editArea = document.getElementById('edit-' + id);
       if (editArea && commentBody) {
         editArea.style.display = 'none';
-        commentBody.style.display = 'flex';
+        commentBody.style.display = '';
       }
       vscodeApi.postMessage({ action: 'edit', commentId: id, text: newText });
     });
@@ -589,6 +619,10 @@ ${cardsHtml}
 
 async function navigateTo(comment: InlineComment, workspaceRoot: string | undefined): Promise<void> {
   const absPath = resolveFilePath(comment.filePath, workspaceRoot);
+  if (!absPath) {
+    vscode.window.showWarningMessage('Comment is missing its file path.');
+    return;
+  }
   const uri = vscode.Uri.file(absPath);
   const doc = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
@@ -664,7 +698,10 @@ export function activate(context: vscode.ExtensionContext): void {
     currentDraft = draft;
 
     const panel = getOrCreatePanel();
-    panel.webview.html = buildPanelHtml(comments, currentDraft);
+    const compactPanel = vscode.workspace
+      .getConfiguration('inlineComment')
+      .get<boolean>('compactPanel', false);
+    panel.webview.html = buildPanelHtml(comments, currentDraft, compactPanel);
 
     if (!panelHandlerRegistered) {
       panelHandlerRegistered = true;
@@ -741,6 +778,22 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     }
   }
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (e.affectsConfiguration('inlineComment.compactPanel') && commentsPanel) {
+        openOrRefreshPanel(currentDraft);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('inlineComment.toggleCompactPanel', async () => {
+      const config = vscode.workspace.getConfiguration('inlineComment');
+      const compactPanel = config.get<boolean>('compactPanel', false);
+      await config.update('compactPanel', !compactPanel, vscode.ConfigurationTarget.Global);
+    })
+  );
 
   // ── Internal hover commands (not in package.json) ──
   context.subscriptions.push(
