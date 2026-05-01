@@ -2,7 +2,7 @@
   "name": "vscode-in-line-commenting",
   "displayName": "Inline Commenting Compact",
   "description": "Add comments to highlighted text, similar to Google Docs",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "icon": "icon.png",
   "publisher": "KenLee",
   "engines": {

@@ -225,6 +225,7 @@ function buildCommentCard(c: InlineComment): string {
   <div class="card-header">
     <input type="checkbox" class="resolve-cb" data-id="${id}" ${checked} title="${resolveTitle}">
     <span class="location">Line ${c.startLine + 1} &middot; <span class="filename">${file}</span></span>
+    <span class="card-meta header-meta">${date}${editedMark}</span>
     <div class="card-actions">
       <button class="btn-icon edit-btn" data-id="${id}" title="Edit">&#10002;</button>
       <button class="btn-icon delete-btn" data-id="${id}" title="Delete">&#10005;</button>
@@ -233,7 +234,7 @@ function buildCommentCard(c: InlineComment): string {
   <div class="comment-body" data-id="${id}">
     <span class="sel-text">&ldquo;${sel}&rdquo;</span>
     <span class="comment-text" style="${commentTextStyle}">${text}</span>
-    <span class="card-meta">${date}${editedMark}</span>
+    <span class="card-meta body-meta">${date}${editedMark}</span>
   </div>
   <div class="edit-area" id="edit-${id}" style="display:none;">
     <textarea class="draft-input edit-textarea" data-id="${id}" rows="3">${escapeHtml(c.text)}</textarea>
@@ -344,11 +345,7 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
   }
   body.compact-layout .comment-body {
     padding-left: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 5px;
-    row-gap: 1px;
-    align-items: baseline;
+    display: block;
   }
   .sel-text {
     font-style: italic;
@@ -363,7 +360,6 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
   }
   body.compact-layout .sel-text {
     display: block;
-    grid-column: 1 / -1;
     max-width: 100%;
   }
   .comment-text {
@@ -376,13 +372,8 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
   }
   body.compact-layout .comment-text {
     display: block;
-    grid-column: 1;
     min-width: 0;
     width: 100%;
-  }
-  body.compact-layout .card-meta {
-    grid-column: 2;
-    margin-left: 0;
   }
   .card-meta {
     font-size: 10px;
@@ -391,6 +382,9 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
     margin-left: auto;
     flex-shrink: 0;
   }
+  .header-meta { display: none; }
+  body.compact-layout .header-meta { display: inline; }
+  body.compact-layout .body-meta { display: none; }
   .edited-badge {
     font-style: italic;
     opacity: 0.8;
