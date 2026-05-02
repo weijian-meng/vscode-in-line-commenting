@@ -383,7 +383,10 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
     flex-shrink: 0;
   }
   .header-meta { display: none; }
-  body.compact-layout .header-meta { display: inline; }
+  body.compact-layout .header-meta {
+    display: inline;
+    order: 3;
+  }
   body.compact-layout .body-meta { display: none; }
   .edited-badge {
     font-style: italic;
