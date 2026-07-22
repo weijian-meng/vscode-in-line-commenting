@@ -2,7 +2,7 @@
   "name": "vscode-in-line-commenting",
   "displayName": "Inline Commenting Compact",
   "description": "Add comments to highlighted text, similar to Google Docs",
-  "version": "0.1.9",
+  "version": "0.2.1",
   "icon": "icon.png",
   "publisher": "KenLee",
   "engines": {
@@ -30,6 +30,8 @@
     "onCommand:inlineComment.showAll",
     "onCommand:inlineComment.clearAll",
     "onCommand:inlineComment.toggleCompactPanel",
+    "onCommand:inlineComment.selectPanelScope",
+    "onCommand:inlineComment.selectPanelSort",
     "onView:inlineComments.commentsView"
   ],
   "main": "./out/extension.js",
@@ -60,6 +62,16 @@
         "command": "inlineComment.toggleCompactPanel",
         "title": "Toggle Compact Comment Panel",
         "category": "Inline Comment"
+      },
+      {
+        "command": "inlineComment.selectPanelScope",
+        "title": "Select Panel Scope",
+        "category": "Inline Comment"
+      },
+      {
+        "command": "inlineComment.selectPanelSort",
+        "title": "Select Panel Sort Order",
+        "category": "Inline Comment"
       }
     ],
     "configuration": {
@@ -69,6 +81,31 @@
           "type": "boolean",
           "default": false,
           "description": "Use a denser layout in the inline comments panel."
+        },
+        "inlineComment.panelScope": {
+          "type": "string",
+          "enum": [
+            "currentFile",
+            "workspace"
+          ],
+          "default": "workspace",
+          "description": "Choose whether the comments panel shows the active file or the whole workspace. Decorations are unaffected."
+        },
+        "inlineComment.panelSort": {
+          "type": "string",
+          "enum": [
+            "text",
+            "filePath",
+            "created"
+          ],
+          "default": "text",
+          "description": "Sort panel comments by textual order, alphabetical file path, or creation timestamp."
+        },
+        "inlineComment.latexEntryFile": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Optional workspace-relative LaTeX entry file (for example, main.tex) used for workspace text ordering."
         }
       }
     },
@@ -119,6 +156,7 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test out/test/*.test.js",
     "lint": "eslint src --ext ts"
   },
   "devDependencies": {

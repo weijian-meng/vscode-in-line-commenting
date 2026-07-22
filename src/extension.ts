@@ -3,19 +3,31 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as os from 'os';
+import { recoverExactTextAnchor } from './anchorRecovery';
+import { parseCommentsContent } from './commentStorage';
+import {
+  resolveLatexEntryFile,
+  sortCommentsByCreated,
+  sortCommentsByFilePath,
+  sortCommentsByLatexTextOrder,
+  sortCommentsByTextPosition,
+} from './latexOrder';
+import { InlineComment } from './model';
 
-interface InlineComment {
-  id: string;
-  filePath: string;      // relative to workspace root
-  startLine: number;
-  startChar: number;
-  endLine: number;
-  endChar: number;
-  selectedText: string;
-  text: string;
-  timestamp: string;
-  resolved: boolean;
-  editedAt?: string;     // ISO string, set on inline edit
+type PanelScope = 'currentFile' | 'workspace';
+type PanelSort = 'text' | 'filePath' | 'created';
+
+interface PanelState {
+  comments: InlineComment[];
+  scope: PanelScope;
+  sort: PanelSort;
+  fallbackReason?: string;
+}
+
+interface CommentsLoadResult {
+  comments?: InlineComment[];
+  content?: string;
+  error?: string;
 }
 
 type Draft = {
@@ -81,25 +93,17 @@ function writePointerFile(commentsFilePath: string): void {
   }
 }
 
-function loadComments(storageRoot: string, workspaceRoot: string | undefined): InlineComment[] {
-  const filePath = getCommentsFilePath(storageRoot, workspaceRoot);
-  if (!fs.existsSync(filePath)) {
-    return [];
+function loadCommentsFile(commentsFilePath: string): CommentsLoadResult {
+  if (!fs.existsSync(commentsFilePath)) {
+    return { comments: [], content: undefined };
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<InlineComment>[];
-    return raw.map(c => ({
-      ...c,
-      resolved: c.resolved ?? false,
-    })) as InlineComment[];
-  } catch {
-    return [];
+    return parseCommentsContent(fs.readFileSync(commentsFilePath, 'utf-8'));
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : 'The comments file could not be read.',
+    };
   }
-}
-
-function saveComments(storageRoot: string, workspaceRoot: string | undefined, comments: InlineComment[]): void {
-  const filePath = getCommentsFilePath(storageRoot, workspaceRoot);
-  fs.writeFileSync(filePath, JSON.stringify(comments, null, 2), 'utf-8');
 }
 
 // Resolve a stored filePath to an absolute path on disk.
@@ -114,6 +118,13 @@ function resolveFilePath(filePath: string | undefined, workspaceRoot: string | u
     return filePath;
   }
   return path.join(workspaceRoot, filePath);
+}
+
+function sameFilePath(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  return path.resolve(left) === path.resolve(right);
 }
 
 // Convert an absolute file path to the form stored in the JSON.
@@ -246,15 +257,19 @@ function buildCommentCard(c: InlineComment): string {
 </div>`;
 }
 
-function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, compactPanel: boolean): string {
-  const sorted = [...comments].sort(
-    (a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine
-  );
-
+function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPanel: boolean): string {
+  const { comments } = panel;
   const draftHtml = draft ? buildDraftCard(draft) : '';
-  const cardsHtml = sorted.length === 0 && !draft
+  const cardsHtml = comments.length === 0 && !draft
     ? `<div class="empty">No comments yet.<br>Highlight text and press <kbd>Cmd+Alt+M</kbd> to add one.</div>`
-    : sorted.map(c => buildCommentCard(c)).join('');
+    : comments.map(c => buildCommentCard(c)).join('');
+  const scopeLabel = panel.scope === 'currentFile' ? 'Current file' : 'Workspace';
+  const sortLabel = panel.sort === 'text'
+    ? 'Text order'
+    : panel.sort === 'filePath' ? 'File path' : 'Created';
+  const fallbackTitle = panel.fallbackReason
+    ? ` title="${escapeHtml(panel.fallbackReason)}"`
+    : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -274,10 +289,27 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
   h2 {
     font-size: 13px;
     font-weight: 600;
-    margin-bottom: 10px;
     color: var(--vscode-sideBarTitle-foreground, var(--vscode-foreground));
     letter-spacing: 0.02em;
     text-transform: uppercase;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-mode {
+    color: var(--vscode-descriptionForeground);
+    font-size: 10px;
+    line-height: 1.3;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .panel-mode.fallback::after {
+    content: ' ⚠';
+    color: var(--vscode-editorWarning-foreground, #cca700);
   }
   .empty {
     color: var(--vscode-descriptionForeground);
@@ -468,7 +500,10 @@ function buildPanelHtml(comments: InlineComment[], draft: Draft | undefined, com
 </style>
 </head>
 <body${compactPanel ? ' class="compact-layout"' : ''}>
-<h2>Comments (${comments.length})</h2>
+<div class="panel-header">
+  <h2>Comments (<span id="comment-count">${comments.length}</span>)</h2>
+  <span class="panel-mode${panel.fallbackReason ? ' fallback' : ''}"${fallbackTitle}>${scopeLabel} &middot; ${sortLabel}</span>
+</div>
 ${draftHtml}
 ${cardsHtml}
 <script>
@@ -523,13 +558,13 @@ ${cardsHtml}
       const card = btn.closest('.card');
       card?.remove();
       const count = document.querySelectorAll('.card:not(.draft-card)').length;
-      const h2 = document.querySelector('h2');
-      if (h2) { h2.textContent = 'Comments (' + count + ')'; }
+      const countEl = document.getElementById('comment-count');
+      if (countEl) { countEl.textContent = String(count); }
       if (count === 0 && !document.getElementById('draft-card')) {
         const empty = document.createElement('div');
         empty.className = 'empty';
         empty.innerHTML = 'No comments yet.<br>Highlight text and press <kbd>Cmd+Alt+M</kbd> to add one.';
-        h2?.after(empty);
+        document.querySelector('.panel-header')?.after(empty);
       }
       vscodeApi.postMessage({ action: 'delete', commentId: btn.dataset.id });
     });
@@ -616,7 +651,11 @@ async function navigateTo(comment: InlineComment, workspaceRoot: string | undefi
 
 // ─── Delete Comment (QuickPick) ───────────────────────────────────────────────
 
-async function deleteComment(storageRoot: string, workspaceRoot: string | undefined, comments: InlineComment[]): Promise<InlineComment[] | undefined> {
+async function deleteComment(
+  workspaceRoot: string | undefined,
+  comments: InlineComment[],
+  persist: (updated: InlineComment[]) => void
+): Promise<InlineComment[] | undefined> {
   const editor = vscode.window.activeTextEditor;
   const storedPath = editor ? makeStoredPath(editor.document.uri.fsPath, workspaceRoot) : undefined;
   const candidates = storedPath ? comments.filter(c => c.filePath === storedPath) : comments;
@@ -642,7 +681,7 @@ async function deleteComment(storageRoot: string, workspaceRoot: string | undefi
   }
 
   const updated = comments.filter(c => c.id !== picked.detail);
-  saveComments(storageRoot, workspaceRoot, updated);
+  persist(updated);
   vscode.window.showInformationMessage('Comment deleted.');
   return updated;
 }
@@ -657,35 +696,262 @@ export function activate(context: vscode.ExtensionContext): void {
   const commentsFilePath = getCommentsFilePath(storageRoot, workspaceRoot);
   writePointerFile(commentsFilePath);
 
-  let comments = loadComments(storageRoot, workspaceRoot);
+  const output = vscode.window.createOutputChannel('Inline Commenting');
+  context.subscriptions.push(output);
+
+  const initialLoad = loadCommentsFile(commentsFilePath);
+  let comments = initialLoad.comments ?? [];
   let currentDraft: Draft | undefined;
   let commentsView: vscode.WebviewView | undefined;
+  let lastWrittenContent: string | undefined;
+  let lastInvalidContentHash: string | undefined;
+  let renderGeneration = 0;
+  const warnedUnresolvedAnchors = new Set<string>();
+
+  if (initialLoad.error) {
+    output.appendLine(`Could not load ${commentsFilePath}: ${initialLoad.error}`);
+    void vscode.window.showWarningMessage(
+      'Inline comments could not be loaded because the comments file is invalid. See the “Inline Commenting” output channel.'
+    );
+  }
+
+  function persistComments(updated: InlineComment[]): void {
+    const content = JSON.stringify(updated, null, 2);
+    try {
+      fs.writeFileSync(commentsFilePath, content, 'utf-8');
+      lastWrittenContent = content;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown write error';
+      output.appendLine(`Could not save ${commentsFilePath}: ${message}`);
+      void vscode.window.showErrorMessage('Inline comments could not be saved. See the “Inline Commenting” output channel.');
+    }
+  }
+
+  function readSource(filePath: string): string | undefined {
+    try {
+      return fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function buildPanelState(): Promise<PanelState> {
+    const config = vscode.workspace.getConfiguration('inlineComment');
+    const scope = config.get<PanelScope>('panelScope', 'workspace');
+    const sort = config.get<PanelSort>('panelSort', 'text');
+    const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const snapshot = scope === 'currentFile'
+      ? comments.filter(comment => sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), activePath))
+      : [...comments];
+
+    if (sort === 'created') {
+      return { comments: sortCommentsByCreated(snapshot), scope, sort };
+    }
+    if (sort === 'filePath') {
+      return { comments: sortCommentsByFilePath(snapshot), scope, sort };
+    }
+    if (scope === 'currentFile') {
+      return {
+        comments: sortCommentsByTextPosition(snapshot),
+        scope,
+        sort,
+      };
+    }
+    if (!workspaceRoot) {
+      return {
+        comments: sortCommentsByFilePath(snapshot),
+        scope,
+        sort,
+        fallbackReason: 'LaTeX text order requires a workspace folder; using file-path order.',
+      };
+    }
+
+    const configuredEntry = config.get<string>('latexEntryFile', '');
+    const texUris = await vscode.workspace.findFiles(
+      new vscode.RelativePattern(workspaceRoot, '**/*.tex'),
+      '**/{.git,node_modules}/**'
+    );
+    const sourceCache = new Map<string, string | undefined>();
+    const cachedReadSource = (filePath: string): string | undefined => {
+      const normalized = path.normalize(path.resolve(filePath));
+      if (!sourceCache.has(normalized)) {
+        sourceCache.set(normalized, readSource(normalized));
+      }
+      return sourceCache.get(normalized);
+    };
+    const entry = resolveLatexEntryFile(
+      workspaceRoot,
+      configuredEntry,
+      texUris.map(uri => uri.fsPath),
+      cachedReadSource
+    );
+
+    return {
+      comments: entry.entryFile
+        ? sortCommentsByLatexTextOrder(snapshot, workspaceRoot, entry.entryFile, cachedReadSource)
+        : sortCommentsByFilePath(snapshot),
+      scope,
+      sort,
+      fallbackReason: entry.fallbackReason,
+    };
+  }
+
+  function renderCommentsView(): void {
+    const targetView = commentsView;
+    if (!targetView) {
+      return;
+    }
+    const generation = ++renderGeneration;
+    const draft = currentDraft;
+    const compactPanel = vscode.workspace
+      .getConfiguration('inlineComment')
+      .get<boolean>('compactPanel', false);
+    void buildPanelState().then(panel => {
+      if (commentsView === targetView && generation === renderGeneration) {
+        targetView.webview.html = buildPanelHtml(panel, draft, compactPanel);
+      }
+    }, error => {
+      output.appendLine(`Could not render the comments panel: ${String(error)}`);
+    });
+  }
+
+  function reportUnresolvedAnchors(unresolved: InlineComment[]): void {
+    const newlyUnresolved = unresolved.filter(comment => {
+      if (warnedUnresolvedAnchors.has(comment.id)) {
+        return false;
+      }
+      warnedUnresolvedAnchors.add(comment.id);
+      return true;
+    });
+    if (newlyUnresolved.length === 0) {
+      return;
+    }
+
+    output.appendLine(`Could not reattach ${newlyUnresolved.length} comment anchor(s) exactly:`);
+    for (const comment of newlyUnresolved) {
+      output.appendLine(`  ${comment.filePath}:${comment.startLine + 1} [${comment.id}]`);
+    }
+    void vscode.window.showWarningMessage(
+      `${newlyUnresolved.length} inline comment anchor(s) need manual reattachment. No positions were changed.`
+    );
+  }
+
+  function recoverAnchors(document: vscode.TextDocument): boolean {
+    if (document.isDirty) {
+      return false;
+    }
+
+    let changed = false;
+    const unresolved: InlineComment[] = [];
+    comments = comments.map(comment => {
+      const commentPath = resolveFilePath(comment.filePath, workspaceRoot);
+      if (!sameFilePath(commentPath, document.uri.fsPath)) {
+        return comment;
+      }
+
+      const storedRange = new vscode.Range(
+        comment.startLine,
+        comment.startChar,
+        comment.endLine,
+        comment.endChar
+      );
+      const validatedRange = document.validateRange(storedRange);
+      const rangeIsValid = storedRange.start.isEqual(validatedRange.start)
+        && storedRange.end.isEqual(validatedRange.end);
+      const recovery = recoverExactTextAnchor(
+        document.getText(),
+        rangeIsValid ? document.getText(storedRange) : undefined,
+        comment.selectedText
+      );
+
+      if (recovery.status === 'unresolved') {
+        unresolved.push(comment);
+        return comment;
+      }
+      if (recovery.status === 'unchanged') {
+        return comment;
+      }
+
+      const start = document.positionAt(recovery.startOffset);
+      const end = document.positionAt(recovery.endOffset);
+      changed = true;
+      return {
+        ...comment,
+        startLine: start.line,
+        startChar: start.character,
+        endLine: end.line,
+        endChar: end.character,
+      };
+    });
+
+    reportUnresolvedAnchors(unresolved);
+    if (changed) {
+      persistComments(comments);
+      refreshDecorations(comments, workspaceRoot);
+      renderCommentsView();
+    }
+    return changed;
+  }
+
+  function reloadExternalComments(): void {
+    const loaded = loadCommentsFile(commentsFilePath);
+    if (loaded.content !== undefined && loaded.content === lastWrittenContent) {
+      return;
+    }
+    if (!loaded.comments) {
+      const fingerprint = crypto.createHash('sha256')
+        .update(loaded.content ?? loaded.error ?? '')
+        .digest('hex');
+      if (fingerprint !== lastInvalidContentHash) {
+        lastInvalidContentHash = fingerprint;
+        output.appendLine(`Ignored invalid external comments update: ${loaded.error ?? 'unknown validation error'}`);
+        void vscode.window.showWarningMessage(
+          'An invalid external update to inline-comments.json was ignored. See the “Inline Commenting” output channel.'
+        );
+      }
+      return;
+    }
+
+    comments = loaded.comments;
+    lastWrittenContent = undefined;
+    lastInvalidContentHash = undefined;
+    refreshDecorations(comments, workspaceRoot);
+    renderCommentsView();
+  }
 
   refreshDecorations(comments, workspaceRoot);
 
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor: vscode.TextEditor | undefined) => {
       if (editor) {
+        if (!editor.document.isDirty) {
+          recoverAnchors(editor.document);
+        }
         applyDecorations(editor, comments, workspaceRoot);
+      }
+      const scope = vscode.workspace
+        .getConfiguration('inlineComment')
+        .get<PanelScope>('panelScope', 'workspace');
+      if (scope === 'currentFile') {
+        renderCommentsView();
       }
     })
   );
 
   context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(() => {
-      refreshDecorations(comments, workspaceRoot);
+    vscode.workspace.onDidSaveTextDocument(document => {
+      recoverAnchors(document);
     })
   );
 
-  function renderCommentsView(): void {
-    if (!commentsView) {
-      return;
-    }
-    const compactPanel = vscode.workspace
-      .getConfiguration('inlineComment')
-      .get<boolean>('compactPanel', false);
-    commentsView.webview.html = buildPanelHtml(comments, currentDraft, compactPanel);
-  }
+  const commentsWatcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(path.dirname(commentsFilePath), path.basename(commentsFilePath))
+  );
+  context.subscriptions.push(
+    commentsWatcher,
+    commentsWatcher.onDidCreate(reloadExternalComments),
+    commentsWatcher.onDidChange(reloadExternalComments)
+  );
 
   async function revealCommentsView(preserveFocus = false): Promise<void> {
     if (commentsView) {
@@ -723,7 +989,7 @@ export function activate(context: vscode.ExtensionContext): void {
         };
         comments = [...comments, newComment];
         currentDraft = undefined;
-        saveComments(storageRoot, workspaceRoot, comments);
+        persistComments(comments);
         refreshDecorations(comments, workspaceRoot);
         renderCommentsView();
         break;
@@ -739,7 +1005,7 @@ export function activate(context: vscode.ExtensionContext): void {
         comments = comments.map(c =>
           c.id === msg.commentId ? { ...c, resolved: msg.resolved as boolean } : c
         );
-        saveComments(storageRoot, workspaceRoot, comments);
+        persistComments(comments);
         refreshDecorations(comments, workspaceRoot);
         // The webview updates this optimistically in place.
         break;
@@ -749,7 +1015,7 @@ export function activate(context: vscode.ExtensionContext): void {
         comments = comments.map(c =>
           c.id === msg.commentId ? { ...c, text: msg.text as string, editedAt: new Date().toISOString() } : c
         );
-        saveComments(storageRoot, workspaceRoot, comments);
+        persistComments(comments);
         refreshDecorations(comments, workspaceRoot);
         // The webview updates this optimistically in place.
         break;
@@ -757,7 +1023,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
       case 'delete': {
         comments = comments.filter(c => c.id !== msg.commentId);
-        saveComments(storageRoot, workspaceRoot, comments);
+        persistComments(comments);
         refreshDecorations(comments, workspaceRoot);
         // The webview removes the card optimistically in place.
         break;
@@ -792,7 +1058,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('inlineComment.compactPanel')) {
+      if (
+        e.affectsConfiguration('inlineComment.compactPanel')
+        || e.affectsConfiguration('inlineComment.panelScope')
+        || e.affectsConfiguration('inlineComment.panelSort')
+        || e.affectsConfiguration('inlineComment.latexEntryFile')
+      ) {
         renderCommentsView();
       }
     })
@@ -806,17 +1077,73 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  const panelConfigurationTarget = workspaceRoot
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('inlineComment.selectPanelScope', async () => {
+      const current = vscode.workspace
+        .getConfiguration('inlineComment')
+        .get<PanelScope>('panelScope', 'workspace');
+      const picked = await vscode.window.showQuickPick([
+        {
+          label: `${current === 'workspace' ? '$(check) ' : ''}Workspace`,
+          description: 'Show comments from every file',
+          value: 'workspace' as PanelScope,
+        },
+        {
+          label: `${current === 'currentFile' ? '$(check) ' : ''}Current File`,
+          description: 'Show comments for the active editor only',
+          value: 'currentFile' as PanelScope,
+        },
+      ], { placeHolder: 'Choose comments panel scope' });
+      if (picked) {
+        await vscode.workspace
+          .getConfiguration('inlineComment')
+          .update('panelScope', picked.value, panelConfigurationTarget);
+      }
+    }),
+    vscode.commands.registerCommand('inlineComment.selectPanelSort', async () => {
+      const current = vscode.workspace
+        .getConfiguration('inlineComment')
+        .get<PanelSort>('panelSort', 'text');
+      const picked = await vscode.window.showQuickPick([
+        {
+          label: `${current === 'text' ? '$(check) ' : ''}Text Order`,
+          description: 'Line order in one file; LaTeX inclusion order across a workspace',
+          value: 'text' as PanelSort,
+        },
+        {
+          label: `${current === 'filePath' ? '$(check) ' : ''}File Path`,
+          description: 'Alphabetical file order, then line and character',
+          value: 'filePath' as PanelSort,
+        },
+        {
+          label: `${current === 'created' ? '$(check) ' : ''}Created`,
+          description: 'Creation timestamp, then stable comment ID',
+          value: 'created' as PanelSort,
+        },
+      ], { placeHolder: 'Choose comments panel sort order' });
+      if (picked) {
+        await vscode.workspace
+          .getConfiguration('inlineComment')
+          .update('panelSort', picked.value, panelConfigurationTarget);
+      }
+    })
+  );
+
   // ── Internal hover commands (not in package.json) ──
   context.subscriptions.push(
     vscode.commands.registerCommand('inlineComment.resolveById', ({ id }: { id: string }) => {
       comments = comments.map(c => c.id === id ? { ...c, resolved: !c.resolved } : c);
-      saveComments(storageRoot, workspaceRoot, comments);
+      persistComments(comments);
       refreshDecorations(comments, workspaceRoot);
       renderCommentsView();
     }),
     vscode.commands.registerCommand('inlineComment.deleteById', ({ id }: { id: string }) => {
       comments = comments.filter(c => c.id !== id);
-      saveComments(storageRoot, workspaceRoot, comments);
+      persistComments(comments);
       refreshDecorations(comments, workspaceRoot);
       renderCommentsView();
     })
@@ -853,7 +1180,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // ── Delete Comment (QuickPick) ──
   context.subscriptions.push(
     vscode.commands.registerCommand('inlineComment.deleteComment', async () => {
-      const updated = await deleteComment(storageRoot, workspaceRoot, comments);
+      const updated = await deleteComment(workspaceRoot, comments, persistComments);
       if (updated) {
         comments = updated;
         refreshDecorations(comments, workspaceRoot);
@@ -880,7 +1207,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       if (confirm === 'Delete All') {
         comments = [];
-        saveComments(storageRoot, workspaceRoot, comments);
+        persistComments(comments);
         refreshDecorations(comments, workspaceRoot);
         vscode.window.showInformationMessage('All comments cleared.');
         currentDraft = undefined;
@@ -888,6 +1215,12 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     })
   );
+
+  const initialEditor = vscode.window.activeTextEditor;
+  if (initialEditor && !initialEditor.document.isDirty) {
+    recoverAnchors(initialEditor.document);
+    applyDecorations(initialEditor, comments, workspaceRoot);
+  }
 }
 
 export function deactivate(): void {}

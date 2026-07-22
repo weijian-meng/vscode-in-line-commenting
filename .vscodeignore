@@ -3,6 +3,7 @@
 .claude/**
 src/**
 testing/**
+out/test/**
 test-comments.md
 .gitignore
 tsconfig.json
