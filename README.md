@@ -2,7 +2,7 @@
 
 Add comments to highlighted text — just like Google Docs, right inside your editor.
 
-This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting), with live UTF-16 range tracking, context-assisted recovery, orphan visibility, and comment reattachment.
+This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.0 focuses on durable comment ranges while preserving the original compact panel and paper-oriented workflow.
 
 **[Download the latest VSIX](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
 
@@ -11,6 +11,22 @@ This is a maintained fork of [Inline Commenting for VS Code](https://github.com/
 ## Distribution
 
 This fork is currently distributed through GitHub Releases as an installable `.vsix`. Marketplace publication is not required: download the latest release, then choose **Extensions → ⋯ → Install from VSIX** in VS Code.
+
+## Fork highlights
+
+- **Compact sidebar experience** — comments live in a dedicated activity-bar view with compact cards, a compact-mode setting, and dates placed in the card header for quick scanning.
+- **Theme-aware UI** — the activity-bar icon adapts to light and dark VS Code themes.
+- **Panel control** — switch between the current file and whole workspace, and sort by text position, file path, or creation time.
+- **Paper-friendly ordering** — optionally order LaTeX comments by ordinary `\input`/`\include` relationships without changing the comment storage model.
+- **Stage 1 exact recovery** — saved comments recover after focus, reopen, or external JSON changes using exact text and deterministic duplicate handling.
+- **Live range tracking** — open-document edits move and resize comments immediately using UTF-16 offsets.
+- **Correct edit boundaries** — insertions at the start or end stay outside the comment; edits inside it extend the range; replacements and deletions follow deterministic edge-affinity rules.
+- **Undo and redo support** — both use the same tracking path, including restoration of an orphan when its exact text is reinserted.
+- **Dirty-document overlays** — unsaved coordinates live in memory and do not rewrite the persisted JSON until save.
+- **Exact recovery** — inactive, reopened, or externally edited documents recover by stored position, exact text, and optional prefix/suffix context; there is no fuzzy matching.
+- **Visible unresolved anchors** — missing, ambiguous, and orphaned comments remain in the panel with warning decorations and a direct reattach action.
+- **Safe reattachment** — select replacement text and reattach a comment, including moving it to another file while preserving its ID, body, timestamps, edited state, and resolved state.
+- **Backward-compatible storage** — existing comments without `anchor` metadata continue to load, and unknown optional metadata is preserved.
 
 ## How It Works
 
@@ -36,7 +52,9 @@ This fork is currently distributed through GitHub Releases as an installable `.v
 - **Resolve** comments with a checkbox — they dim in place without jumping the panel
 - **Edit** comment text inline — updates in place without a page reload
 - **Delete** from the panel — card disappears instantly
-- **Conservative anchor recovery** — on save or focus, uniquely identifiable unchanged text is reattached when its stored line/character range has drifted
+- **Live tracked comments** — edits, replacements, undo, and redo keep open-document ranges aligned
+- **Conservative anchor recovery** — stored positions and exact text are preferred; prefix/suffix context only disambiguates duplicate exact matches
+- **Reattach unresolved comments** — repair missing, ambiguous, or orphaned anchors from the panel or Command Palette
 - **External JSON reload** — changes made by scripts or teammates are picked up without reloading the VS Code window
 - **LaTeX document ordering** — workspace text order follows ordinary `\input{...}` and `\include{...}` relationships when an entry file can be identified
 - **Persisted** across sessions in `.vscode/inline-comments.json` — commit it to share with your team
