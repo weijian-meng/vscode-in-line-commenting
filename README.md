@@ -8,6 +8,10 @@ This is a maintained fork of [Inline Commenting for VS Code](https://github.com/
 
 ---
 
+## Distribution
+
+This fork is currently distributed through GitHub Releases as an installable `.vsix`. Marketplace publication is not required: download the latest release, then choose **Extensions → ⋯ → Install from VSIX** in VS Code.
+
 ## How It Works
 
 **1. Highlight text → right-click → Add Inline Comment** (or `Cmd+Alt+M`)
