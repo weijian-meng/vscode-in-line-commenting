@@ -27,6 +27,18 @@ test('retains unknown optional metadata for a later ordinary save', () => {
   );
 });
 
+test('loads valid optional text quote anchors and rejects malformed ones', () => {
+  const anchor = { version: 1, exact: 'target', prefix: 'before ', suffix: ' after' };
+  const result = parseCommentsContent(JSON.stringify([{ ...validComment, anchor }]));
+  assert.deepEqual(result.comments?.[0].anchor, anchor);
+
+  const malformed = parseCommentsContent(JSON.stringify([
+    { ...validComment, anchor: { version: 2, exact: 'target', prefix: '', suffix: '' } },
+  ]));
+  assert.equal(malformed.comments, undefined);
+  assert.match(malformed.error ?? '', /Comment 1/);
+});
+
 test('rejects malformed JSON and invalid entries without returning partial comments', () => {
   assert.equal(parseCommentsContent('{').comments, undefined);
   const mixed = parseCommentsContent(JSON.stringify([validComment, { id: 'incomplete' }]));

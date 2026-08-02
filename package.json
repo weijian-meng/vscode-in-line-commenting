@@ -2,7 +2,7 @@
   "name": "vscode-in-line-commenting",
   "displayName": "Inline Commenting Compact",
   "description": "Add comments to highlighted text, similar to Google Docs",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "icon": "icon.png",
   "publisher": "KenLee",
   "engines": {
@@ -32,6 +32,7 @@
     "onCommand:inlineComment.toggleCompactPanel",
     "onCommand:inlineComment.selectPanelScope",
     "onCommand:inlineComment.selectPanelSort",
+    "onCommand:inlineComment.reattachComment",
     "onView:inlineComments.commentsView"
   ],
   "main": "./out/extension.js",
@@ -71,6 +72,11 @@
       {
         "command": "inlineComment.selectPanelSort",
         "title": "Select Panel Sort Order",
+        "category": "Inline Comment"
+      },
+      {
+        "command": "inlineComment.reattachComment",
+        "title": "Reattach Comment",
         "category": "Inline Comment"
       }
     ],

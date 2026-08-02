@@ -3,8 +3,19 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as os from 'os';
-import { recoverExactTextAnchor } from './anchorRecovery';
+import {
+  AnchorIssue,
+  createTextQuoteAnchor,
+  recoverTextQuoteAnchor,
+  TrackedRange,
+  transformTrackedRangeThroughChanges,
+} from './anchorTracking';
 import { parseCommentsContent } from './commentStorage';
+import {
+  displayTrackedComment,
+  materializeTrackedComment,
+  reattachInlineComment,
+} from './commentTracking';
 import {
   resolveLatexEntryFile,
   sortCommentsByCreated,
@@ -12,13 +23,13 @@ import {
   sortCommentsByLatexTextOrder,
   sortCommentsByTextPosition,
 } from './latexOrder';
-import { InlineComment } from './model';
+import { InlineComment, TextQuoteAnchor } from './model';
 
 type PanelScope = 'currentFile' | 'workspace';
 type PanelSort = 'text' | 'filePath' | 'created';
 
 interface PanelState {
-  comments: InlineComment[];
+  comments: DisplayedComment[];
   scope: PanelScope;
   sort: PanelSort;
   fallbackReason?: string;
@@ -37,7 +48,17 @@ type Draft = {
   endLine: number;
   endChar: number;
   selectedText: string;
+  anchor: TextQuoteAnchor;
 };
+
+type DisplayedComment = InlineComment & {
+  anchorIssue?: AnchorIssue;
+};
+
+interface DocumentTrackingState {
+  document: vscode.TextDocument;
+  ranges: Map<string, TrackedRange>;
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -139,6 +160,7 @@ function makeStoredPath(absPath: string, workspaceRoot: string | undefined): str
 
 // Active comment — highlight + ● glyph
 const commentDecorationType = vscode.window.createTextEditorDecorationType({
+  rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
   backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
   borderRadius: '2px',
   overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.commentForeground'),
@@ -152,6 +174,7 @@ const commentDecorationType = vscode.window.createTextEditorDecorationType({
 
 // Resolved — dimmed + ✓ glyph
 const resolvedDecorationType = vscode.window.createTextEditorDecorationType({
+  rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
   backgroundColor: new vscode.ThemeColor('editor.wordHighlightBackground'),
   opacity: '0.5',
   borderRadius: '2px',
@@ -162,19 +185,40 @@ const resolvedDecorationType = vscode.window.createTextEditorDecorationType({
   },
 });
 
-function applyDecorations(editor: vscode.TextEditor, comments: InlineComment[], workspaceRoot: string | undefined): void {
+const warningDecorationType = vscode.window.createTextEditorDecorationType({
+  rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+  border: '1px dashed',
+  borderColor: new vscode.ThemeColor('editorWarning.foreground'),
+  overviewRulerColor: new vscode.ThemeColor('editorWarning.foreground'),
+  overviewRulerLane: vscode.OverviewRulerLane.Right,
+  after: {
+    contentText: ' ⚠',
+    color: new vscode.ThemeColor('editorWarning.foreground'),
+    margin: '0 0 0 2px',
+  },
+});
+
+function applyDecorations(editor: vscode.TextEditor, comments: DisplayedComment[], workspaceRoot: string | undefined): void {
   const absPath = editor.document.uri.fsPath;
   const fileComments = comments.filter(c => resolveFilePath(c.filePath, workspaceRoot) === absPath);
 
   const activeDecos: vscode.DecorationOptions[] = [];
   const resolvedDecos: vscode.DecorationOptions[] = [];
+  const warningDecos: vscode.DecorationOptions[] = [];
 
   for (const c of fileComments) {
     const range = new vscode.Range(c.startLine, c.startChar, c.endLine, c.endChar);
     const resolveLabel = c.resolved ? 'Unresolve' : 'Resolve';
     const args = encodeURIComponent(JSON.stringify([{ id: c.id }]));
+    const issueLabel = c.anchorIssue
+      ? `\n\n**Anchor needs reattachment (${c.anchorIssue}).**`
+      : '';
+    const reattachLink = c.anchorIssue
+      ? `\n\n[$(link) Reattach](command:inlineComment.reattachComment?${args})`
+      : '';
     const hover = new vscode.MarkdownString(
       `**Comment:** ${c.text}\n\n*"${c.selectedText}"*\n\n_${new Date(c.timestamp).toLocaleString()}_` +
+      issueLabel + reattachLink +
       `\n\n[$(check) ${resolveLabel}](command:inlineComment.resolveById?${args})` +
       `\u00a0\u00a0[$(trash) Delete](command:inlineComment.deleteById?${args})`,
       true
@@ -182,7 +226,9 @@ function applyDecorations(editor: vscode.TextEditor, comments: InlineComment[], 
     hover.isTrusted = true;
     const deco: vscode.DecorationOptions = { range, hoverMessage: hover };
 
-    if (c.resolved) {
+    if (c.anchorIssue) {
+      warningDecos.push(deco);
+    } else if (c.resolved) {
       resolvedDecos.push(deco);
     } else {
       activeDecos.push(deco);
@@ -191,9 +237,10 @@ function applyDecorations(editor: vscode.TextEditor, comments: InlineComment[], 
 
   editor.setDecorations(commentDecorationType, activeDecos);
   editor.setDecorations(resolvedDecorationType, resolvedDecos);
+  editor.setDecorations(warningDecorationType, warningDecos);
 }
 
-function refreshDecorations(comments: InlineComment[], workspaceRoot: string | undefined): void {
+function refreshDecorations(comments: DisplayedComment[], workspaceRoot: string | undefined): void {
   for (const editor of vscode.window.visibleTextEditors) {
     applyDecorations(editor, comments, workspaceRoot);
   }
@@ -219,7 +266,7 @@ function buildDraftCard(draft: Draft): string {
   </div>`;
 }
 
-function buildCommentCard(c: InlineComment): string {
+function buildCommentCard(c: DisplayedComment): string {
   const borderColor = c.resolved ? '#4CAF50' : 'var(--vscode-textLink-activeForeground, #007acc)';
   const cardOpacity = c.resolved ? 'opacity: 0.55;' : '';
   const commentTextStyle = c.resolved ? 'text-decoration: line-through; opacity: 0.7;' : '';
@@ -231,13 +278,20 @@ function buildCommentCard(c: InlineComment): string {
   const sel = escapeHtml(c.selectedText.slice(0, 80)) + (c.selectedText.length > 80 ? '&hellip;' : '');
   const text = escapeHtml(c.text);
   const date = formatDate(c.timestamp);
+  const anchorWarning = c.anchorIssue
+    ? `<span class="anchor-warning" title="This anchor is ${c.anchorIssue} and needs reattachment.">⚠ ${escapeHtml(c.anchorIssue)}</span>`
+    : '';
+  const reattachButton = c.anchorIssue
+    ? `<button class="btn-icon reattach-btn" data-id="${id}" title="Reattach comment">&#128279;</button>`
+    : '';
 
   return `<div class="card" data-id="${id}" style="border-left-color:${borderColor}; ${cardOpacity}">
   <div class="card-header">
     <input type="checkbox" class="resolve-cb" data-id="${id}" ${checked} title="${resolveTitle}">
-    <span class="location">Line ${c.startLine + 1} &middot; <span class="filename">${file}</span></span>
+    <span class="location">Line ${c.startLine + 1} &middot; <span class="filename">${file}</span> ${anchorWarning}</span>
     <span class="card-meta header-meta">${date}${editedMark}</span>
     <div class="card-actions">
+      ${reattachButton}
       <button class="btn-icon edit-btn" data-id="${id}" title="Edit">&#10002;</button>
       <button class="btn-icon delete-btn" data-id="${id}" title="Delete">&#10005;</button>
     </div>
@@ -357,6 +411,12 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     text-overflow: ellipsis;
   }
   .filename { color: var(--vscode-textLink-foreground); }
+  .anchor-warning {
+    color: var(--vscode-editorWarning-foreground, #cca700);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
   .card-actions {
     display: flex;
     align-items: center;
@@ -570,6 +630,14 @@ ${cardsHtml}
     });
   });
 
+  // ── Reattach button ──
+  document.querySelectorAll('.reattach-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      vscodeApi.postMessage({ action: 'reattach', commentId: btn.dataset.id });
+    });
+  });
+
   // ── Edit button ──
   document.querySelectorAll('.edit-btn').forEach(btn => {
     btn.addEventListener('click', e => {
@@ -706,6 +774,8 @@ export function activate(context: vscode.ExtensionContext): void {
   let lastWrittenContent: string | undefined;
   let lastInvalidContentHash: string | undefined;
   let renderGeneration = 0;
+  let renderTimer: NodeJS.Timeout | undefined;
+  const trackedDocuments = new Map<string, DocumentTrackingState>();
   const warnedUnresolvedAnchors = new Set<string>();
 
   if (initialLoad.error) {
@@ -727,6 +797,183 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
+  function trackingKey(filePath: string): string {
+    return path.normalize(path.resolve(filePath));
+  }
+
+  function storedOffsets(
+    document: vscode.TextDocument,
+    comment: InlineComment
+  ): { startOffset: number; endOffset: number; valid: boolean } {
+    const storedRange = new vscode.Range(
+      comment.startLine,
+      comment.startChar,
+      comment.endLine,
+      comment.endChar
+    );
+    const validated = document.validateRange(storedRange);
+    return {
+      startOffset: document.offsetAt(validated.start),
+      endOffset: document.offsetAt(validated.end),
+      valid: storedRange.start.isEqual(validated.start) && storedRange.end.isEqual(validated.end),
+    };
+  }
+
+  function reportUnresolvedAnchors(unresolved: Array<{ comment: InlineComment; issue: AnchorIssue }>): void {
+    const newlyUnresolved = unresolved.filter(({ comment }) => {
+      if (warnedUnresolvedAnchors.has(comment.id)) {
+        return false;
+      }
+      warnedUnresolvedAnchors.add(comment.id);
+      return true;
+    });
+    if (newlyUnresolved.length === 0) {
+      return;
+    }
+
+    output.appendLine(`Could not reattach ${newlyUnresolved.length} comment anchor(s) exactly:`);
+    for (const { comment, issue } of newlyUnresolved) {
+      output.appendLine(`  ${comment.filePath}:${comment.startLine + 1} [${comment.id}] (${issue})`);
+    }
+    void vscode.window.showWarningMessage(
+      `${newlyUnresolved.length} inline comment anchor(s) need manual reattachment. No positions were guessed.`
+    );
+  }
+
+  function initializeTracking(document: vscode.TextDocument, persistRecovered = false): void {
+    const ranges = new Map<string, TrackedRange>();
+    const documentText = document.getText();
+    const unresolved: Array<{ comment: InlineComment; issue: AnchorIssue }> = [];
+    const recovered = new Map<string, TrackedRange>();
+
+    for (const comment of comments) {
+      if (!sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), document.uri.fsPath)) {
+        continue;
+      }
+      const stored = storedOffsets(document, comment);
+      const recovery = recoverTextQuoteAnchor(
+        documentText,
+        stored.valid ? stored : undefined,
+        comment.selectedText,
+        comment.anchor
+      );
+      if (recovery.status === 'unchanged') {
+        ranges.set(comment.id, { startOffset: stored.startOffset, endOffset: stored.endOffset });
+        warnedUnresolvedAnchors.delete(comment.id);
+      } else if (recovery.status === 'moved') {
+        const tracked = {
+          startOffset: recovery.startOffset,
+          endOffset: recovery.endOffset,
+        };
+        ranges.set(comment.id, tracked);
+        recovered.set(comment.id, tracked);
+        warnedUnresolvedAnchors.delete(comment.id);
+      } else {
+        const tracked = {
+          startOffset: stored.startOffset,
+          endOffset: stored.endOffset,
+          issue: recovery.issue,
+        };
+        ranges.set(comment.id, tracked);
+        unresolved.push({ comment, issue: recovery.issue });
+      }
+    }
+
+    trackedDocuments.set(trackingKey(document.uri.fsPath), { document, ranges });
+    reportUnresolvedAnchors(unresolved);
+
+    if (persistRecovered && !document.isDirty && recovered.size > 0) {
+      comments = comments.map(comment => {
+        const tracked = recovered.get(comment.id);
+        if (!tracked) {
+          return comment;
+        }
+        const start = document.positionAt(tracked.startOffset);
+        const end = document.positionAt(tracked.endOffset);
+        return {
+          ...comment,
+          startLine: start.line,
+          startChar: start.character,
+          endLine: end.line,
+          endChar: end.character,
+        };
+      });
+      persistComments(comments);
+    }
+  }
+
+  function displayedComments(): DisplayedComment[] {
+    return comments.map(comment => {
+      const absolutePath = resolveFilePath(comment.filePath, workspaceRoot);
+      const state = absolutePath
+        ? trackedDocuments.get(trackingKey(absolutePath))
+        : undefined;
+      const tracked = state?.ranges.get(comment.id);
+      if (!state || !tracked) {
+        return comment;
+      }
+      return displayTrackedComment(comment, tracked, offset => {
+        const position = state.document.positionAt(offset);
+        return { line: position.line, character: position.character };
+      });
+    });
+  }
+
+  function refreshTrackedDecorations(): void {
+    refreshDecorations(displayedComments(), workspaceRoot);
+  }
+
+  function materializeDocument(document: vscode.TextDocument): void {
+    const state = trackedDocuments.get(trackingKey(document.uri.fsPath));
+    if (!state) {
+      initializeTracking(document);
+      return;
+    }
+    const before = JSON.stringify(comments);
+    const unresolved: Array<{ comment: InlineComment; issue: AnchorIssue }> = [];
+    comments = comments.map(comment => {
+      if (!sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), document.uri.fsPath)) {
+        return comment;
+      }
+      const tracked = state.ranges.get(comment.id);
+      if (!tracked) {
+        return comment;
+      }
+      if (tracked.issue === 'missing' || tracked.issue === 'ambiguous') {
+        unresolved.push({ comment, issue: tracked.issue });
+        return comment;
+      }
+      if (tracked.issue === 'orphan') {
+        unresolved.push({ comment, issue: 'orphan' });
+      }
+      if (!tracked.issue) {
+        warnedUnresolvedAnchors.delete(comment.id);
+      }
+      return materializeTrackedComment(
+        comment,
+        tracked,
+        document.getText(),
+        offset => {
+          const position = document.positionAt(offset);
+          return { line: position.line, character: position.character };
+        }
+      );
+    });
+    reportUnresolvedAnchors(unresolved);
+    if (JSON.stringify(comments) !== before) {
+      persistComments(comments);
+    }
+    for (const [id, tracked] of state.ranges) {
+      state.ranges.set(id, {
+        startOffset: tracked.startOffset,
+        endOffset: tracked.endOffset,
+        issue: tracked.issue,
+      });
+    }
+    refreshTrackedDecorations();
+    renderCommentsView();
+  }
+
   function readSource(filePath: string): string | undefined {
     try {
       return fs.readFileSync(filePath, 'utf-8');
@@ -740,9 +987,10 @@ export function activate(context: vscode.ExtensionContext): void {
     const scope = config.get<PanelScope>('panelScope', 'workspace');
     const sort = config.get<PanelSort>('panelSort', 'text');
     const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const currentComments = displayedComments();
     const snapshot = scope === 'currentFile'
-      ? comments.filter(comment => sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), activePath))
-      : [...comments];
+      ? currentComments.filter(comment => sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), activePath))
+      : currentComments;
 
     if (sort === 'created') {
       return { comments: sortCommentsByCreated(snapshot), scope, sort };
@@ -815,82 +1063,14 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   }
 
-  function reportUnresolvedAnchors(unresolved: InlineComment[]): void {
-    const newlyUnresolved = unresolved.filter(comment => {
-      if (warnedUnresolvedAnchors.has(comment.id)) {
-        return false;
-      }
-      warnedUnresolvedAnchors.add(comment.id);
-      return true;
-    });
-    if (newlyUnresolved.length === 0) {
-      return;
+  function scheduleCommentsViewRender(): void {
+    if (renderTimer) {
+      clearTimeout(renderTimer);
     }
-
-    output.appendLine(`Could not reattach ${newlyUnresolved.length} comment anchor(s) exactly:`);
-    for (const comment of newlyUnresolved) {
-      output.appendLine(`  ${comment.filePath}:${comment.startLine + 1} [${comment.id}]`);
-    }
-    void vscode.window.showWarningMessage(
-      `${newlyUnresolved.length} inline comment anchor(s) need manual reattachment. No positions were changed.`
-    );
-  }
-
-  function recoverAnchors(document: vscode.TextDocument): boolean {
-    if (document.isDirty) {
-      return false;
-    }
-
-    let changed = false;
-    const unresolved: InlineComment[] = [];
-    comments = comments.map(comment => {
-      const commentPath = resolveFilePath(comment.filePath, workspaceRoot);
-      if (!sameFilePath(commentPath, document.uri.fsPath)) {
-        return comment;
-      }
-
-      const storedRange = new vscode.Range(
-        comment.startLine,
-        comment.startChar,
-        comment.endLine,
-        comment.endChar
-      );
-      const validatedRange = document.validateRange(storedRange);
-      const rangeIsValid = storedRange.start.isEqual(validatedRange.start)
-        && storedRange.end.isEqual(validatedRange.end);
-      const recovery = recoverExactTextAnchor(
-        document.getText(),
-        rangeIsValid ? document.getText(storedRange) : undefined,
-        comment.selectedText
-      );
-
-      if (recovery.status === 'unresolved') {
-        unresolved.push(comment);
-        return comment;
-      }
-      if (recovery.status === 'unchanged') {
-        return comment;
-      }
-
-      const start = document.positionAt(recovery.startOffset);
-      const end = document.positionAt(recovery.endOffset);
-      changed = true;
-      return {
-        ...comment,
-        startLine: start.line,
-        startChar: start.character,
-        endLine: end.line,
-        endChar: end.character,
-      };
-    });
-
-    reportUnresolvedAnchors(unresolved);
-    if (changed) {
-      persistComments(comments);
-      refreshDecorations(comments, workspaceRoot);
+    renderTimer = setTimeout(() => {
+      renderTimer = undefined;
       renderCommentsView();
-    }
-    return changed;
+    }, 75);
   }
 
   function reloadExternalComments(): void {
@@ -915,19 +1095,27 @@ export function activate(context: vscode.ExtensionContext): void {
     comments = loaded.comments;
     lastWrittenContent = undefined;
     lastInvalidContentHash = undefined;
-    refreshDecorations(comments, workspaceRoot);
+    trackedDocuments.clear();
+    for (const document of vscode.workspace.textDocuments) {
+      initializeTracking(document);
+    }
+    refreshTrackedDecorations();
     renderCommentsView();
   }
 
-  refreshDecorations(comments, workspaceRoot);
+  for (const document of vscode.workspace.textDocuments) {
+    initializeTracking(document, !document.isDirty);
+  }
+  refreshTrackedDecorations();
 
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor: vscode.TextEditor | undefined) => {
       if (editor) {
-        if (!editor.document.isDirty) {
-          recoverAnchors(editor.document);
+        const key = trackingKey(editor.document.uri.fsPath);
+        if (!trackedDocuments.has(key)) {
+          initializeTracking(editor.document, !editor.document.isDirty);
         }
-        applyDecorations(editor, comments, workspaceRoot);
+        applyDecorations(editor, displayedComments(), workspaceRoot);
       }
       const scope = vscode.workspace
         .getConfiguration('inlineComment')
@@ -940,7 +1128,46 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(document => {
-      recoverAnchors(document);
+      materializeDocument(document);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument(document => {
+      initializeTracking(document, !document.isDirty);
+      refreshTrackedDecorations();
+      scheduleCommentsViewRender();
+    }),
+    vscode.workspace.onDidCloseTextDocument(document => {
+      trackedDocuments.delete(trackingKey(document.uri.fsPath));
+      refreshTrackedDecorations();
+      scheduleCommentsViewRender();
+    }),
+    vscode.workspace.onDidChangeTextDocument(event => {
+      if (event.contentChanges.length === 0) {
+        return;
+      }
+      const key = trackingKey(event.document.uri.fsPath);
+      let state = trackedDocuments.get(key);
+      if (!state) {
+        initializeTracking(event.document);
+        return;
+      }
+      const byId = new Map(comments.map(comment => [comment.id, comment]));
+      for (const [id, tracked] of state.ranges) {
+        const comment = byId.get(id);
+        if (!comment) {
+          state.ranges.delete(id);
+          continue;
+        }
+        state.ranges.set(id, transformTrackedRangeThroughChanges(
+          tracked,
+          event.contentChanges,
+          comment.anchor?.exact ?? comment.selectedText
+        ));
+      }
+      refreshTrackedDecorations();
+      scheduleCommentsViewRender();
     })
   );
 
@@ -963,13 +1190,101 @@ export function activate(context: vscode.ExtensionContext): void {
     renderCommentsView();
   }
 
+  function removeTrackedComment(id: string): void {
+    for (const state of trackedDocuments.values()) {
+      state.ranges.delete(id);
+    }
+    warnedUnresolvedAnchors.delete(id);
+  }
+
+  function addTrackedComment(comment: InlineComment): void {
+    const absolutePath = resolveFilePath(comment.filePath, workspaceRoot);
+    if (!absolutePath) {
+      return;
+    }
+    const state = trackedDocuments.get(trackingKey(absolutePath));
+    if (!state) {
+      return;
+    }
+    const offsets = storedOffsets(state.document, comment);
+    state.ranges.set(comment.id, {
+      startOffset: offsets.startOffset,
+      endOffset: offsets.endOffset,
+    });
+  }
+
+  async function reattachComment(requestedId?: string): Promise<void> {
+    let id = requestedId;
+    if (!id) {
+      const unresolved = displayedComments().filter(comment => comment.anchorIssue);
+      if (unresolved.length === 0) {
+        void vscode.window.showInformationMessage('No comment anchors need reattachment.');
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        unresolved.map(comment => ({
+          label: `$(warning) ${comment.text}`,
+          description: `${comment.anchorIssue} · ${comment.filePath}:${comment.startLine + 1}`,
+          detail: comment.id,
+        })),
+        { placeHolder: 'Select a comment to reattach' }
+      );
+      id = picked?.detail;
+    }
+    if (!id) {
+      return;
+    }
+
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.selection.isEmpty) {
+      void vscode.window.showWarningMessage('Select replacement text in an editor, then reattach the comment.');
+      return;
+    }
+    const existing = comments.find(comment => comment.id === id);
+    if (!existing) {
+      void vscode.window.showWarningMessage('The comment no longer exists.');
+      return;
+    }
+
+    const startOffset = editor.document.offsetAt(editor.selection.start);
+    const endOffset = editor.document.offsetAt(editor.selection.end);
+    removeTrackedComment(id);
+    comments = comments.map(comment => comment.id === id
+      ? reattachInlineComment(comment, {
+        filePath: makeStoredPath(editor.document.uri.fsPath, workspaceRoot),
+        startLine: editor.selection.start.line,
+        startChar: editor.selection.start.character,
+        endLine: editor.selection.end.line,
+        endChar: editor.selection.end.character,
+        startOffset,
+        endOffset,
+        documentText: editor.document.getText(),
+      })
+      : comment);
+    let state = trackedDocuments.get(trackingKey(editor.document.uri.fsPath));
+    if (!state) {
+      initializeTracking(editor.document);
+      state = trackedDocuments.get(trackingKey(editor.document.uri.fsPath));
+    }
+    state?.ranges.set(id, { startOffset, endOffset });
+    persistComments(comments);
+    refreshTrackedDecorations();
+    renderCommentsView();
+    void vscode.window.showInformationMessage('Comment reattached.');
+  }
+
   async function handleCommentsMessage(msg: Record<string, unknown>): Promise<void> {
     switch (msg.action) {
       case 'navigate': {
-        const comment = comments.find(c => c.id === msg.commentId);
+        const comment = displayedComments().find(c => c.id === msg.commentId);
         if (comment) {
           await navigateTo(comment, workspaceRoot);
         }
+        break;
+      }
+
+      case 'reattach': {
+        await reattachComment(msg.commentId as string | undefined);
         break;
       }
 
@@ -986,11 +1301,13 @@ export function activate(context: vscode.ExtensionContext): void {
           text: msg.text as string,
           timestamp: new Date().toISOString(),
           resolved: false,
+          anchor: currentDraft.anchor,
         };
         comments = [...comments, newComment];
+        addTrackedComment(newComment);
         currentDraft = undefined;
         persistComments(comments);
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         renderCommentsView();
         break;
       }
@@ -1006,7 +1323,7 @@ export function activate(context: vscode.ExtensionContext): void {
           c.id === msg.commentId ? { ...c, resolved: msg.resolved as boolean } : c
         );
         persistComments(comments);
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         // The webview updates this optimistically in place.
         break;
       }
@@ -1016,15 +1333,16 @@ export function activate(context: vscode.ExtensionContext): void {
           c.id === msg.commentId ? { ...c, text: msg.text as string, editedAt: new Date().toISOString() } : c
         );
         persistComments(comments);
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         // The webview updates this optimistically in place.
         break;
       }
 
       case 'delete': {
         comments = comments.filter(c => c.id !== msg.commentId);
+        removeTrackedComment(msg.commentId as string);
         persistComments(comments);
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         // The webview removes the card optimistically in place.
         break;
       }
@@ -1138,15 +1456,20 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('inlineComment.resolveById', ({ id }: { id: string }) => {
       comments = comments.map(c => c.id === id ? { ...c, resolved: !c.resolved } : c);
       persistComments(comments);
-      refreshDecorations(comments, workspaceRoot);
+      refreshTrackedDecorations();
       renderCommentsView();
     }),
     vscode.commands.registerCommand('inlineComment.deleteById', ({ id }: { id: string }) => {
       comments = comments.filter(c => c.id !== id);
+      removeTrackedComment(id);
       persistComments(comments);
-      refreshDecorations(comments, workspaceRoot);
+      refreshTrackedDecorations();
       renderCommentsView();
-    })
+    }),
+    vscode.commands.registerCommand(
+      'inlineComment.reattachComment',
+      (args?: { id?: string }) => reattachComment(args?.id)
+    )
   );
 
   // ── Add Comment ──
@@ -1169,6 +1492,11 @@ export function activate(context: vscode.ExtensionContext): void {
         endLine: selection.end.line,
         endChar: selection.end.character,
         selectedText: editor.document.getText(selection),
+        anchor: createTextQuoteAnchor(
+          editor.document.getText(),
+          editor.document.offsetAt(selection.start),
+          editor.document.offsetAt(selection.end)
+        ),
       };
       // Collapse selection so keypresses don't accidentally modify the editor
       editor.selection = new vscode.Selection(selection.start, selection.start);
@@ -1182,8 +1510,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('inlineComment.deleteComment', async () => {
       const updated = await deleteComment(workspaceRoot, comments, persistComments);
       if (updated) {
+        const removedIds = new Set(comments.map(comment => comment.id));
+        for (const comment of updated) {
+          removedIds.delete(comment.id);
+        }
+        for (const id of removedIds) {
+          removeTrackedComment(id);
+        }
         comments = updated;
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         renderCommentsView();
       }
     })
@@ -1207,8 +1542,11 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       if (confirm === 'Delete All') {
         comments = [];
+        for (const state of trackedDocuments.values()) {
+          state.ranges.clear();
+        }
         persistComments(comments);
-        refreshDecorations(comments, workspaceRoot);
+        refreshTrackedDecorations();
         vscode.window.showInformationMessage('All comments cleared.');
         currentDraft = undefined;
         renderCommentsView();
@@ -1217,9 +1555,8 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const initialEditor = vscode.window.activeTextEditor;
-  if (initialEditor && !initialEditor.document.isDirty) {
-    recoverAnchors(initialEditor.document);
-    applyDecorations(initialEditor, comments, workspaceRoot);
+  if (initialEditor) {
+    applyDecorations(initialEditor, displayedComments(), workspaceRoot);
   }
 }
 

@@ -1,6 +1,7 @@
 .vscode/**
 .vscode-test/**
 .claude/**
+.code-review-graph/**
 src/**
 testing/**
 out/test/**

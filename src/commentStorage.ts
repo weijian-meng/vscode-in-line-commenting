@@ -9,6 +9,20 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+function isTextQuoteAnchor(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return candidate.version === 1
+    && typeof candidate.exact === 'string'
+    && typeof candidate.prefix === 'string'
+    && typeof candidate.suffix === 'string';
+}
+
 export function parseCommentsContent(content: string): CommentsParseResult {
   try {
     const raw = JSON.parse(content) as unknown;
@@ -33,7 +47,8 @@ export function parseCommentsContent(content: string): CommentsParseResult {
         && typeof candidate.text === 'string'
         && typeof candidate.timestamp === 'string'
         && (candidate.resolved === undefined || typeof candidate.resolved === 'boolean')
-        && (candidate.editedAt === undefined || typeof candidate.editedAt === 'string');
+        && (candidate.editedAt === undefined || typeof candidate.editedAt === 'string')
+        && isTextQuoteAnchor(candidate.anchor);
       if (!valid) {
         return { content, error: `Comment ${index + 1} is missing a required field or has an invalid field type.` };
       }

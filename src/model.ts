@@ -1,3 +1,10 @@
+export interface TextQuoteAnchor {
+  version: 1;
+  exact: string;
+  prefix: string;
+  suffix: string;
+}
+
 export interface InlineComment {
   id: string;
   filePath: string;      // relative to workspace root
@@ -10,4 +17,5 @@ export interface InlineComment {
   timestamp: string;
   resolved: boolean;
   editedAt?: string;     // ISO string, set on inline edit
+  anchor?: TextQuoteAnchor;
 }
