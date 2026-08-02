@@ -1,8 +1,10 @@
-# Inline Commenting for VS Code
+# Inline Commenting: Live Tracked
 
 Add comments to highlighted text — just like Google Docs, right inside your editor.
 
-**[Download latest release (.vsix)](https://github.com/realkenlee/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
+This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting), with live UTF-16 range tracking, context-assisted recovery, orphan visibility, and comment reattachment.
+
+**[Download the latest release (.vsix)](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
 
 ---
 
@@ -106,7 +108,7 @@ These settings can be changed in workspace settings. Scope and sort also have Co
 | `inlineComment.panelScope` | `workspace` | `currentFile` shows only the active editor; `workspace` shows all comments |
 | `inlineComment.panelSort` | `text` | `text`, `filePath`, or `created` |
 | `inlineComment.latexEntryFile` | empty | Optional workspace-relative entry file such as `main.tex` |
-| `inlineComment.compactPanel` | `false` | Uses the fork's denser card layout when enabled |
+| `inlineComment.compactPanel` | `false` | Uses the denser card layout when enabled |
 
 For `currentFile`, text order is line, character, then stable comment ID. For the workspace, text order prefers the configured LaTeX entry file; otherwise it uses the unique `.tex` file containing `\documentclass`. It follows ordinary braced `\input` and `\include` commands depth-first, first resolving each path relative to the including file and then trying the workspace root. It ignores commands after an unescaped `%`, detects cycles, and appends commented files not reached from the entry file in file-path order.
 
@@ -117,7 +119,7 @@ This is intentionally a lightweight ordering pass, not a TeX parser: it does not
 ## Development
 
 ```bash
-git clone https://github.com/realkenlee/vscode-in-line-commenting.git
+git clone https://github.com/weijian-meng/vscode-in-line-commenting.git
 cd vscode-in-line-commenting
 npm install
 npm run compile
@@ -140,4 +142,4 @@ The `.vscode/launch.json` and `.vscode/tasks.json` are included so F5 works out 
 
 ## License
 
-MIT
+MIT. This project is a maintained fork of [realkenlee/vscode-in-line-commenting](https://github.com/realkenlee/vscode-in-line-commenting). The original copyright and permission notice are preserved in [LICENSE](LICENSE); fork modifications are Copyright (c) 2026 Weijian Meng.

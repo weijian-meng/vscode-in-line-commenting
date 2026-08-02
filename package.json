@@ -1,17 +1,21 @@
 {
-  "name": "vscode-in-line-commenting",
-  "displayName": "Inline Commenting Compact",
+  "name": "inline-commenting-tracked",
+  "displayName": "Inline Commenting: Live Tracked",
   "description": "Add comments to highlighted text, similar to Google Docs",
   "version": "0.3.0",
   "icon": "icon.png",
-  "publisher": "KenLee",
+  "publisher": "WeijianMeng",
   "engines": {
     "vscode": "^1.85.0"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/realkenlee/vscode-in-line-commenting.git"
+    "url": "https://github.com/weijian-meng/vscode-in-line-commenting.git"
+  },
+  "homepage": "https://github.com/weijian-meng/vscode-in-line-commenting#readme",
+  "bugs": {
+    "url": "https://github.com/weijian-meng/vscode-in-line-commenting/issues"
   },
   "categories": [
     "Other"
