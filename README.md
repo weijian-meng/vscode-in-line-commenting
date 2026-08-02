@@ -4,7 +4,7 @@ Add comments to highlighted text — just like Google Docs, right inside your ed
 
 This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting), with live UTF-16 range tracking, context-assisted recovery, orphan visibility, and comment reattachment.
 
-**[Download the latest release (.vsix)](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
+**[Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=WeijianMeng.inline-commenting-tracked)** or **[download the latest VSIX](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)**.
 
 ---
 
