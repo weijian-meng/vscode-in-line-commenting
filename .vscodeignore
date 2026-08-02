@@ -1,7 +1,9 @@
 .vscode/**
 .vscode-test/**
 .claude/**
+.github/**
 .code-review-graph/**
+CLAUDE.md
 src/**
 testing/**
 out/test/**
