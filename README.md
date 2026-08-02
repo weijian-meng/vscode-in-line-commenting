@@ -49,6 +49,7 @@ Add comments to highlighted text — just like Google Docs, right inside your ed
 | Edit a comment | Hover card → click **✎** |
 | Change panel scope | Command Palette → **Inline Comment: Select Panel Scope** |
 | Change panel order | Command Palette → **Inline Comment: Select Panel Sort Order** |
+| Reattach a comment | Select replacement text → Command Palette → **Inline Comment: Reattach Comment** |
 | Clear everything | Command Palette → **Inline Comment: Clear All Comments** |
 
 ---
@@ -68,18 +69,33 @@ Comments are saved to `.vscode/inline-comments.json` in your workspace root. Add
 
 The extension watches the active comments file. A valid external create or change replaces the in-memory comment list and refreshes decorations and the panel; invalid JSON is reported and ignored. The extension does not immediately rewrite a valid external update, so externally managed coordinates and removed entries are preserved.
 
-The required JSON schema is unchanged. In particular, comment recovery uses the existing `selectedText`, and preserves comment IDs, bodies, timestamps, edited timestamps, and resolved state.
+The required JSON schema is unchanged. Version 0.3.0 may add this backward-compatible optional selector when a comment is created, reattached, or safely saved:
 
-## Anchor Recovery
+```json
+"anchor": {
+  "version": 1,
+  "exact": "current anchored text",
+  "prefix": "up to 32 Unicode characters before it",
+  "suffix": "up to 32 Unicode characters after it"
+}
+```
 
-Stage 1 recovery runs after a document is saved and whenever a non-dirty editor becomes active:
+Existing files without `anchor` load unchanged. Unknown optional metadata is preserved. Comment IDs, bodies, timestamps, edited timestamps, and resolved state remain untouched when a range moves.
 
-1. If the text at the stored range still equals `selectedText`, the comment stays put.
-2. Otherwise, the extension searches for exact occurrences of `selectedText`.
-3. One occurrence updates the stored line/character range and saves the JSON.
-4. Zero or multiple occurrences leave the range unchanged and report that the comment needs manual reattachment.
+## Live Anchor Tracking
 
-Recovery is deliberately exact and conservative. It does not use fuzzy matching, LaTeX parsing, or manuscript meaning, and it never persists a position derived from unsaved text.
+While a document is open, the extension transforms comment ranges through every VS Code text-change event using UTF-16 offsets. Insertions and deletions before a comment move it immediately, edits inside it resize the range, and undo/redo follow the same path. Insertions exactly at either edge remain outside the comment. Coordinates and the current `selectedText`/`anchor` are written to JSON when the document is saved, not on every keystroke.
+
+Deleting the whole selected range collapses the anchor and marks it as needing reattachment instead of searching for another copy. The panel keeps missing, ambiguous, and orphaned comments visible with a warning and reattach action.
+
+For files edited while VS Code or the extension was inactive, recovery runs when the document is loaded:
+
+1. If the stored range still contains `anchor.exact` or `selectedText`, it is trusted.
+2. Otherwise, the extension searches for exact text candidates.
+3. One exact candidate is used; duplicate candidates are accepted only when exact prefix/suffix context identifies one of them.
+4. Missing or ambiguous candidates stay visible and require **Reattach Comment**.
+
+Recovery is deliberately exact and conservative. It does not use fuzzy matching, LaTeX parsing, or manuscript meaning, and it never guesses between candidates.
 
 ## Panel Settings
 
@@ -114,8 +130,9 @@ The `.vscode/launch.json` and `.vscode/tasks.json` are included so F5 works out 
 
 ## Known Limitations
 
-- Stage 1 repairs stale coordinates only when unchanged selected text has one exact occurrence, and only on save or when a clean editor becomes active. It does not yet track ranges through every live insertion, deletion, undo, or redo.
-- Rewritten, deleted, or duplicated selected text cannot be reattached automatically; the extension reports it and does not guess.
+- Live tracking applies only while the document is open and the extension is active. Inactive or external edits rely on exact quote/context recovery.
+- Ambiguous external edits and wholesale deletion still require explicit reattachment; the extension never uses fuzzy or semantic guessing.
+- Anchor issue status is session-only. A persisted collapsed orphan can reopen as a missing exact quote because no status field is added to the JSON schema.
 - Multi-root workspaces use the first workspace folder as the storage root.
 - The split-panel ratio is controlled by dragging the VS Code divider — there is no API to set it programmatically.
 
