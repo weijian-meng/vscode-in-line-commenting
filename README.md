@@ -2,7 +2,7 @@
 
 Add comments to highlighted text — just like Google Docs, right inside your editor.
 
-This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.0 focuses on durable comment ranges while preserving the original compact panel and paper-oriented workflow.
+This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.1 adds interactive LaTeX entry-file selection while preserving durable comment ranges, the original compact panel, and the paper-oriented workflow.
 
 **[Download the latest VSIX](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
 
@@ -93,7 +93,7 @@ Comments are saved to `.vscode/inline-comments.json` in your workspace root. Add
 
 The extension watches the active comments file. A valid external create or change replaces the in-memory comment list and refreshes decorations and the panel; invalid JSON is reported and ignored. The extension does not immediately rewrite a valid external update, so externally managed coordinates and removed entries are preserved.
 
-The required JSON schema is unchanged. Version 0.3.0 may add this backward-compatible optional selector when a comment is created, reattached, or safely saved:
+The required JSON schema is unchanged. Version 0.3.1 may add this backward-compatible optional selector when a comment is created, reattached, or safely saved:
 
 ```json
 "anchor": {
@@ -129,10 +129,10 @@ These settings can be changed in workspace settings. Scope and sort also have Co
 |---|---|---|
 | `inlineComment.panelScope` | `workspace` | `currentFile` shows only the active editor; `workspace` shows all comments |
 | `inlineComment.panelSort` | `text` | `text`, `filePath`, or `created` |
-| `inlineComment.latexEntryFile` | empty | Optional workspace-relative entry file such as `main.tex` |
+| `inlineComment.latexEntryFile` | empty | Workspace-relative entry file such as `main.tex`; when empty, a unique entry is detected or multiple candidates are offered in a picker |
 | `inlineComment.compactPanel` | `false` | Uses the denser card layout when enabled |
 
-For `currentFile`, text order is line, character, then stable comment ID. For the workspace, text order prefers the configured LaTeX entry file; otherwise it uses the unique `.tex` file containing `\documentclass`. It follows ordinary braced `\input` and `\include` commands depth-first, first resolving each path relative to the including file and then trying the workspace root. It ignores commands after an unescaped `%`, detects cycles, and appends commented files not reached from the entry file in file-path order.
+For `currentFile`, text order is line, character, then stable comment ID. For the workspace, text order prefers the configured LaTeX entry file; otherwise it uses the unique `.tex` file containing `\documentclass`. If several files contain `\documentclass`, the extension asks you to choose one and saves that choice in the workspace setting. It follows ordinary braced `\input` and `\include` commands depth-first, first resolving each path relative to the including file and then trying the workspace root. It ignores commands after an unescaped `%`, detects cycles, and appends commented files not reached from the entry file in file-path order.
 
 This is intentionally a lightweight ordering pass, not a TeX parser: it does not expand macros, evaluate conditionals, support `\import`, or emulate a build system. If no unique entry file can be resolved, the panel uses file-path order and shows a warning indicator whose tooltip explains the fallback.
 

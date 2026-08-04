@@ -775,6 +775,8 @@ export function activate(context: vscode.ExtensionContext): void {
   let lastInvalidContentHash: string | undefined;
   let renderGeneration = 0;
   let renderTimer: NodeJS.Timeout | undefined;
+  let latexEntryPicker: { key: string; promise: Promise<string | undefined> } | undefined;
+  let dismissedLatexEntryCandidates: string | undefined;
   const trackedDocuments = new Map<string, DocumentTrackingState>();
   const warnedUnresolvedAnchors = new Set<string>();
 
@@ -982,6 +984,56 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
+  async function pickLatexEntryFile(candidates: readonly string[]): Promise<string | undefined> {
+    if (!workspaceRoot) {
+      return undefined;
+    }
+
+    const key = [...candidates].sort().join('\n');
+    if (dismissedLatexEntryCandidates === key) {
+      return undefined;
+    }
+    if (latexEntryPicker?.key === key) {
+      return latexEntryPicker.promise;
+    }
+
+    const promise = (async (): Promise<string | undefined> => {
+      const picked = await vscode.window.showQuickPick(
+        candidates.map(entryFile => ({
+          label: path.relative(workspaceRoot, entryFile).split(path.sep).join('/'),
+          description: 'Contains \\documentclass',
+          entryFile,
+        })),
+        {
+          placeHolder: 'Multiple LaTeX entry files found. Choose one for comment text order',
+          title: 'Select LaTeX Entry File',
+        }
+      );
+      if (!picked) {
+        dismissedLatexEntryCandidates = key;
+        return undefined;
+      }
+
+      const configuredPath = path.relative(workspaceRoot, picked.entryFile)
+        .split(path.sep)
+        .join('/');
+      await vscode.workspace
+        .getConfiguration('inlineComment')
+        .update('latexEntryFile', configuredPath, vscode.ConfigurationTarget.Workspace);
+      dismissedLatexEntryCandidates = undefined;
+      return picked.entryFile;
+    })();
+
+    latexEntryPicker = { key, promise };
+    try {
+      return await promise;
+    } finally {
+      if (latexEntryPicker?.promise === promise) {
+        latexEntryPicker = undefined;
+      }
+    }
+  }
+
   async function buildPanelState(): Promise<PanelState> {
     const config = vscode.workspace.getConfiguration('inlineComment');
     const scope = config.get<PanelScope>('panelScope', 'workspace');
@@ -1033,14 +1085,16 @@ export function activate(context: vscode.ExtensionContext): void {
       texUris.map(uri => uri.fsPath),
       cachedReadSource
     );
+    const selectedEntry = entry.entryFile
+      ?? (entry.candidates ? await pickLatexEntryFile(entry.candidates) : undefined);
 
     return {
-      comments: entry.entryFile
-        ? sortCommentsByLatexTextOrder(snapshot, workspaceRoot, entry.entryFile, cachedReadSource)
+      comments: selectedEntry
+        ? sortCommentsByLatexTextOrder(snapshot, workspaceRoot, selectedEntry, cachedReadSource)
         : sortCommentsByFilePath(snapshot),
       scope,
       sort,
-      fallbackReason: entry.fallbackReason,
+      fallbackReason: selectedEntry ? undefined : entry.fallbackReason,
     };
   }
 
@@ -1382,6 +1436,9 @@ export function activate(context: vscode.ExtensionContext): void {
         || e.affectsConfiguration('inlineComment.panelSort')
         || e.affectsConfiguration('inlineComment.latexEntryFile')
       ) {
+        if (e.affectsConfiguration('inlineComment.latexEntryFile')) {
+          dismissedLatexEntryCandidates = undefined;
+        }
         renderCommentsView();
       }
     })

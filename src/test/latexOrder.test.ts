@@ -63,9 +63,40 @@ test('resolves configured, unique, missing, and ambiguous entry files', () => {
     [main]: '\\documentclass{article}',
     [other]: '\\documentclass{book}',
   });
-  assert.match(
-    resolveLatexEntryFile(root, '', [main, other], readTwo).fallbackReason ?? '',
-    /Multiple/
+  const ambiguous = resolveLatexEntryFile(root, '', [other, main], readTwo);
+  assert.deepEqual(ambiguous.candidates, [main, other]);
+  assert.match(ambiguous.fallbackReason ?? '', /choose an entry file/);
+});
+
+test('a selected main.tex supplies text order when a generated standalone document also exists', () => {
+  const main = path.join(root, 'main.tex');
+  const generated = path.join(root, 'manuscript.generated.tex');
+  const introduction = path.join(root, 'sections', 'introduction.tex');
+  const diachronic = path.join(root, 'sections', 'diachronic.tex');
+  const diagram = path.join(root, 'figures', 'diachrony_diagram.tex');
+  const files = reader({
+    [main]: [
+      '\\documentclass{article}',
+      '\\input{sections/introduction.tex}',
+      '\\input{sections/diachronic.tex}',
+    ].join('\n'),
+    [generated]: '\\documentclass{article}',
+    [introduction]: 'introduction',
+    [diachronic]: '\\input{figures/diachrony_diagram.tex}',
+    [diagram]: 'diagram',
+  });
+  const ambiguous = resolveLatexEntryFile(root, '', [generated, main], files);
+  const entry = resolveLatexEntryFile(root, 'main.tex', [generated, main], files);
+
+  assert.deepEqual(ambiguous.candidates, [main, generated]);
+  assert.equal(entry.entryFile, main);
+  assert.deepEqual(
+    sortCommentsByLatexTextOrder([
+      comment('diagram', 'figures/diachrony_diagram.tex', 0),
+      comment('diachronic', 'sections/diachronic.tex', 1),
+      comment('introduction', 'sections/introduction.tex', 0),
+    ], root, entry.entryFile!, files).map(item => item.id),
+    ['introduction', 'diagram', 'diachronic']
   );
 });
 

@@ -5,6 +5,7 @@ export type SourceReader = (absolutePath: string) => string | undefined;
 
 export interface LatexEntryResolution {
   entryFile?: string;
+  candidates?: string[];
   fallbackReason?: string;
 }
 
@@ -102,7 +103,8 @@ export function resolveLatexEntryFile(
     };
   }
   return {
-    fallbackReason: 'Multiple LaTeX files contain \\documentclass; using file-path order.',
+    candidates: candidates.sort((a, b) => a.localeCompare(b)),
+    fallbackReason: 'Multiple LaTeX files contain \\documentclass; choose an entry file to use text order.',
   };
 }
 
