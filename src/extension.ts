@@ -219,11 +219,12 @@ function applyDecorations(editor: vscode.TextEditor, comments: DisplayedComment[
     const hover = new vscode.MarkdownString(
       `**Comment:** ${c.text}\n\n*"${c.selectedText}"*\n\n_${new Date(c.timestamp).toLocaleString()}_` +
       issueLabel + reattachLink +
+      `\n\n[$(comment) Show in Sidebar](command:inlineComment.showInSidebar?${args})` +
       `\n\n[$(check) ${resolveLabel}](command:inlineComment.resolveById?${args})` +
       `\u00a0\u00a0[$(trash) Delete](command:inlineComment.deleteById?${args})`,
       true
     );
-    hover.isTrusted = true;
+    hover.isTrusted = { enabledCommands: ['inlineComment.showInSidebar', 'inlineComment.resolveById', 'inlineComment.deleteById', 'inlineComment.reattachComment'] };
     const deco: vscode.DecorationOptions = { range, hoverMessage: hover };
 
     if (c.anchorIssue) {
@@ -285,7 +286,7 @@ function buildCommentCard(c: DisplayedComment): string {
     ? `<button class="btn-icon reattach-btn" data-id="${id}" title="Reattach comment">&#128279;</button>`
     : '';
 
-  return `<div class="card" data-id="${id}" style="border-left-color:${borderColor}; ${cardOpacity}">
+  return `<div class="card" tabindex="0" data-id="${id}" style="border-left-color:${borderColor}; ${cardOpacity}">
   <div class="card-header">
     <input type="checkbox" class="resolve-cb" data-id="${id}" ${checked} title="${resolveTitle}">
     <span class="location">Line ${c.startLine + 1} &middot; <span class="filename">${file}</span> ${anchorWarning}</span>
@@ -311,7 +312,7 @@ function buildCommentCard(c: DisplayedComment): string {
 </div>`;
 }
 
-function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPanel: boolean): string {
+function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPanel: boolean, fontSize: number, selectedId?: string, revealSelection = false): string {
   const { comments } = panel;
   const draftHtml = draft ? buildDraftCard(draft) : '';
   const cardsHtml = comments.length === 0 && !draft
@@ -352,11 +353,12 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
     margin-bottom: 10px;
   }
   .panel-mode {
     color: var(--vscode-descriptionForeground);
-    font-size: 10px;
+    font-size: ${Math.max(8, fontSize - 2)}px;
     line-height: 1.3;
     text-align: right;
     white-space: nowrap;
@@ -370,7 +372,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     text-align: center;
     margin-top: 48px;
     line-height: 1.8;
-    font-size: 12px;
+    font-size: ${fontSize}px;
   }
   .empty kbd {
     background: var(--vscode-keybindingLabel-background);
@@ -378,7 +380,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     border-radius: 3px;
     padding: 1px 5px;
     font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 11px;
+    font-size: ${Math.max(9, fontSize - 1)}px;
   }
   .card {
     background: var(--vscode-editor-background);
@@ -388,6 +390,15 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     margin-bottom: 5px;
     padding: 5px 8px 4px;
   }
+  .card.selected {
+    outline: 2px solid var(--vscode-focusBorder, #007acc);
+    outline-offset: -1px;
+    background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-editor-background));
+    opacity: 1 !important;
+  }
+  .card:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007acc); }
+  .card:focus-within .card-actions { opacity: 1; }
+  .card { overflow-wrap: anywhere; }
   .draft-card {
     border-left-color: var(--vscode-textLink-foreground, #3794ff);
     border-left-width: 4px;
@@ -402,7 +413,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
   }
   .resolve-cb { cursor: pointer; flex-shrink: 0; }
   .location {
-    font-size: 12px;
+    font-size: ${fontSize}px;
     font-weight: 600;
     color: var(--vscode-foreground);
     flex: 1;
@@ -413,7 +424,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
   .filename { color: var(--vscode-textLink-foreground); }
   .anchor-warning {
     color: var(--vscode-editorWarning-foreground, #cca700);
-    font-size: 10px;
+    font-size: ${Math.max(8, fontSize - 2)}px;
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -442,7 +453,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
   .sel-text {
     font-style: italic;
     color: var(--vscode-descriptionForeground);
-    font-size: 11px;
+    font-size: ${Math.max(9, fontSize - 1)}px;
     font-family: var(--vscode-editor-font-family, monospace);
     white-space: nowrap;
     overflow: hidden;
@@ -455,7 +466,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     max-width: 100%;
   }
   .comment-text {
-    font-size: 12px;
+    font-size: ${fontSize}px;
     font-weight: 500;
     line-height: 1.5;
     color: var(--vscode-foreground);
@@ -469,7 +480,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     width: 100%;
   }
   .card-meta {
-    font-size: 10px;
+    font-size: ${Math.max(8, fontSize - 2)}px;
     color: var(--vscode-descriptionForeground);
     white-space: nowrap;
     margin-left: auto;
@@ -486,7 +497,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     opacity: 0.8;
   }
   .draft-badge {
-    font-size: 10px;
+    font-size: ${Math.max(8, fontSize - 2)}px;
     font-weight: 700;
     letter-spacing: 0.05em;
     padding: 1px 4px;
@@ -499,7 +510,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
   .selected-text {
     font-style: italic;
     color: var(--vscode-descriptionForeground);
-    font-size: 12px;
+    font-size: ${fontSize}px;
     margin-top: 4px;
     margin-bottom: 6px;
     line-height: 1.4;
@@ -510,7 +521,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     border: none;
     cursor: pointer;
     color: var(--vscode-descriptionForeground);
-    font-size: 12px;
+    font-size: ${fontSize}px;
     padding: 1px 3px;
     border-radius: 3px;
     line-height: 1;
@@ -525,7 +536,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     border-radius: 4px;
     padding: 6px 8px;
     font-family: var(--vscode-font-family);
-    font-size: 12px;
+    font-size: ${fontSize}px;
     resize: vertical;
     margin-bottom: 6px;
     outline: none;
@@ -542,7 +553,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     border: none;
     border-radius: 4px;
     padding: 5px 14px;
-    font-size: 12px;
+    font-size: ${fontSize}px;
     cursor: pointer;
     font-family: var(--vscode-font-family);
   }
@@ -553,14 +564,14 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     border: 1px solid var(--vscode-panel-border);
     border-radius: 4px;
     padding: 5px 14px;
-    font-size: 12px;
+    font-size: ${fontSize}px;
     cursor: pointer;
     font-family: var(--vscode-font-family);
   }
   .btn-secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
 </style>
 </head>
-<body${compactPanel ? ' class="compact-layout"' : ''}>
+<body data-selected-id="${escapeHtml(selectedId ?? '')}" data-reveal-selection="${revealSelection}"${compactPanel ? ' class="compact-layout"' : ''}>
 <div class="panel-header">
   <h2>Comments (<span id="comment-count">${comments.length}</span>)</h2>
   <span class="panel-mode${panel.fallbackReason ? ' fallback' : ''}"${fallbackTitle}>${scopeLabel} &middot; ${sortLabel}</span>
@@ -569,7 +580,20 @@ ${draftHtml}
 ${cardsHtml}
 <script>
   const vscodeApi = acquireVsCodeApi();
-  document.getElementById('draft-text')?.focus();
+  function selectCard(id, reveal = false) {
+    document.querySelectorAll('.card[data-id]').forEach(card => {
+      const selected = card.dataset.id === id;
+      card.classList.toggle('selected', selected);
+      if (selected) card.setAttribute('aria-current', 'true');
+      else card.removeAttribute('aria-current');
+      if (selected && reveal) {
+        card.scrollIntoView({ block: 'center' });
+        card.focus({ preventScroll: true });
+      }
+    });
+  }
+  selectCard(document.body.dataset.selectedId, document.body.dataset.revealSelection === 'true');
+  if (document.body.dataset.revealSelection !== 'true') document.getElementById('draft-text')?.focus();
 
   // ── Resolve state helper (optimistic DOM update) ──
   function applyResolvedState(card, resolved) {
@@ -596,10 +620,21 @@ ${cardsHtml}
     vscodeApi.postMessage({ action: 'cancelDraft' });
   });
 
-  // ── Navigate on comment body click ──
-  document.querySelectorAll('.comment-body').forEach(el => {
-    el.addEventListener('click', () => {
-      vscodeApi.postMessage({ action: 'navigate', commentId: el.dataset.id });
+  // Select the whole card, including clicks on its controls, without reloading the view.
+  document.querySelectorAll('.card[data-id]').forEach(card => {
+    card.addEventListener('click', () => {
+      selectCard(card.dataset.id);
+      vscodeApi.postMessage({ action: 'select', commentId: card.dataset.id });
+    }, true);
+    card.addEventListener('click', event => {
+      if (event.target.closest('button, input, textarea')) return;
+      vscodeApi.postMessage({ action: 'navigate', commentId: card.dataset.id });
+    });
+    card.addEventListener('keydown', event => {
+      if (event.target !== card || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      selectCard(card.dataset.id);
+      vscodeApi.postMessage({ action: 'navigate', commentId: card.dataset.id });
     });
   });
 
@@ -771,6 +806,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const initialLoad = loadCommentsFile(commentsFilePath);
   let comments = initialLoad.comments ?? [];
   let currentDraft: Draft | undefined;
+  let selectedCommentId: string | undefined;
+  let revealSelectedComment = false;
+  let lastActiveFilePath = vscode.window.activeTextEditor?.document.uri.fsPath;
   let commentsView: vscode.WebviewView | undefined;
   let lastWrittenContent: string | undefined;
   let lastInvalidContentHash: string | undefined;
@@ -1039,7 +1077,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const config = vscode.workspace.getConfiguration('inlineComment');
     const scope = config.get<PanelScope>('panelScope', 'workspace');
     const sort = config.get<PanelSort>('panelSort', 'text');
-    const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const activePath = vscode.window.activeTextEditor?.document.uri.fsPath ?? lastActiveFilePath;
     const currentComments = displayedComments();
     const snapshot = scope === 'currentFile'
       ? currentComments.filter(comment => sameFilePath(resolveFilePath(comment.filePath, workspaceRoot), activePath))
@@ -1111,7 +1149,10 @@ export function activate(context: vscode.ExtensionContext): void {
       .get<boolean>('compactPanel', false);
     void buildPanelState().then(panel => {
       if (commentsView === targetView && generation === renderGeneration) {
-        targetView.webview.html = buildPanelHtml(panel, draft, compactPanel);
+        const configuredSize = vscode.workspace.getConfiguration('inlineComment').get<number>('panelFontSize', 12);
+        const fontSize = Number.isFinite(configuredSize) ? Math.max(8, Math.min(32, configuredSize)) : 12;
+        targetView.webview.html = buildPanelHtml(panel, draft, compactPanel, fontSize, selectedCommentId, revealSelectedComment);
+        revealSelectedComment = false;
       }
     }, error => {
       output.appendLine(`Could not render the comments panel: ${String(error)}`);
@@ -1166,6 +1207,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor: vscode.TextEditor | undefined) => {
       if (editor) {
+        lastActiveFilePath = editor.document.uri.fsPath;
         const key = trackingKey(editor.document.uri.fsPath);
         if (!trackedDocuments.has(key)) {
           initializeTracking(editor.document, !editor.document.isDirty);
@@ -1175,7 +1217,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const scope = vscode.workspace
         .getConfiguration('inlineComment')
         .get<PanelScope>('panelScope', 'workspace');
-      if (scope === 'currentFile') {
+      if (editor && scope === 'currentFile') {
         renderCommentsView();
       }
     })
@@ -1330,9 +1372,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
   async function handleCommentsMessage(msg: Record<string, unknown>): Promise<void> {
     switch (msg.action) {
+      case 'select': {
+        if (comments.some(c => c.id === msg.commentId)) selectedCommentId = msg.commentId as string;
+        break;
+      }
       case 'navigate': {
         const comment = displayedComments().find(c => c.id === msg.commentId);
         if (comment) {
+          selectedCommentId = comment.id;
           await navigateTo(comment, workspaceRoot);
         }
         break;
@@ -1432,7 +1479,8 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(e => {
       if (
-        e.affectsConfiguration('inlineComment.compactPanel')
+        e.affectsConfiguration('inlineComment.panelFontSize')
+        || e.affectsConfiguration('inlineComment.compactPanel')
         || e.affectsConfiguration('inlineComment.panelScope')
         || e.affectsConfiguration('inlineComment.panelSort')
         || e.affectsConfiguration('inlineComment.latexEntryFile')
@@ -1506,6 +1554,17 @@ export function activate(context: vscode.ExtensionContext): void {
           .getConfiguration('inlineComment')
           .update('panelSort', picked.value, panelConfigurationTarget);
       }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('inlineComment.showInSidebar', async (args?: { id?: string }) => {
+      const comment = comments.find(c => c.id === args?.id);
+      if (!comment) return;
+      selectedCommentId = comment.id;
+      lastActiveFilePath = resolveFilePath(comment.filePath, workspaceRoot);
+      revealSelectedComment = true;
+      await revealCommentsView();
     })
   );
 

@@ -2,7 +2,7 @@
 
 Add comments to highlighted text — just like Google Docs, right inside your editor.
 
-This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.2 preserves multiline comment formatting in both standard and compact sidebar layouts while retaining durable comment ranges and the paper-oriented workflow.
+This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.3 adds selected sidebar cards, adjustable comment text sizes, and a “Show in Sidebar” action on editor highlights, while preserving multiline formatting and durable comment ranges.
 
 **[Download the latest VSIX](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
 
@@ -71,6 +71,9 @@ This fork is currently distributed through GitHub Releases as an installable `.v
 | Delete a comment | Hover card → click **✕** — or — Command Palette → **Inline Comment: Delete Inline Comment** |
 | Resolve a comment | Hover card → check the checkbox — or — hover highlighted text → click **Resolve** |
 | Edit a comment | Hover card → click **✎** |
+| Select a sidebar comment | Click its card; the selected card stays outlined |
+| Jump from text to its comment | Hover highlighted text → **Show in Sidebar** |
+| Resize sidebar text | Settings → **Inline Comment: Panel Font Size** (8–32 px) |
 | Change panel scope | Command Palette → **Inline Comment: Select Panel Scope** |
 | Change panel order | Command Palette → **Inline Comment: Select Panel Sort Order** |
 | Reattach a comment | Select replacement text → Command Palette → **Inline Comment: Reattach Comment** |
@@ -130,6 +133,7 @@ These settings can be changed in workspace settings. Scope and sort also have Co
 | `inlineComment.panelScope` | `workspace` | `currentFile` shows only the active editor; `workspace` shows all comments |
 | `inlineComment.panelSort` | `text` | `text`, `filePath`, or `created` |
 | `inlineComment.latexEntryFile` | empty | Workspace-relative entry file such as `main.tex`; when empty, a unique entry is detected or multiple candidates are offered in a picker |
+| `inlineComment.panelFontSize` | `12` | Comment text size in pixels (8–32), including quoted text and draft/edit inputs |
 | `inlineComment.compactPanel` | `false` | Uses the denser card layout when enabled |
 
 For `currentFile`, text order is line, character, then stable comment ID. For the workspace, text order prefers the configured LaTeX entry file; otherwise it uses the unique `.tex` file containing `\documentclass`. If several files contain `\documentclass`, the extension asks you to choose one and saves that choice in the workspace setting. It follows ordinary braced `\input` and `\include` commands depth-first, first resolving each path relative to the including file and then trying the workspace root. It ignores commands after an unescaped `%`, detects cycles, and appends commented files not reached from the entry file in file-path order.

@@ -2,7 +2,7 @@
   "name": "inline-commenting-tracked",
   "displayName": "Inline Commenting: Live Tracked",
   "description": "Add comments to highlighted text, similar to Google Docs",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "icon": "icon.png",
   "publisher": "WeijianMeng",
   "engines": {
@@ -87,6 +87,13 @@
     "configuration": {
       "title": "Inline Comment",
       "properties": {
+        "inlineComment.panelFontSize": {
+          "type": "number",
+          "default": 12,
+          "minimum": 8,
+          "maximum": 32,
+          "description": "Text size in pixels for sidebar comments, quoted text, and comment editors in both layouts."
+        },
         "inlineComment.compactPanel": {
           "type": "boolean",
           "default": false,
