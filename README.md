@@ -2,7 +2,7 @@
 
 Add comments to highlighted text — just like Google Docs, right inside your editor.
 
-This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.1 adds interactive LaTeX entry-file selection while preserving durable comment ranges, the original compact panel, and the paper-oriented workflow.
+This is a maintained fork of [Inline Commenting for VS Code](https://github.com/realkenlee/vscode-in-line-commenting). Version 0.3.2 preserves multiline comment formatting in both standard and compact sidebar layouts while retaining durable comment ranges and the paper-oriented workflow.
 
 **[Download the latest VSIX](https://github.com/weijian-meng/vscode-in-line-commenting/releases/latest)** → Extensions sidebar → ⋯ → Install from VSIX
 

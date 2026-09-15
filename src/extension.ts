@@ -459,6 +459,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     font-weight: 500;
     line-height: 1.5;
     color: var(--vscode-foreground);
+    white-space: pre-wrap;
     flex: 1;
     min-width: 40px;
   }
