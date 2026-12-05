@@ -2,7 +2,7 @@
   "name": "inline-commenting-tracked",
   "displayName": "Inline Commenting: Live Tracked",
   "description": "Add comments to highlighted text, similar to Google Docs",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "icon": "icon.png",
   "publisher": "WeijianMeng",
   "engines": {

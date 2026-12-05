@@ -267,7 +267,7 @@ function buildDraftCard(draft: Draft): string {
   </div>`;
 }
 
-function buildCommentCard(c: DisplayedComment): string {
+function buildCommentCard(c: DisplayedComment, index: number): string {
   const borderColor = c.resolved ? '#4CAF50' : 'var(--vscode-textLink-activeForeground, #007acc)';
   const cardOpacity = c.resolved ? 'opacity: 0.55;' : '';
   const commentTextStyle = c.resolved ? 'text-decoration: line-through; opacity: 0.7;' : '';
@@ -288,6 +288,7 @@ function buildCommentCard(c: DisplayedComment): string {
 
   return `<div class="card" tabindex="0" data-id="${id}" style="border-left-color:${borderColor}; ${cardOpacity}">
   <div class="card-header">
+    <button class="btn-icon comment-toggle" type="button" aria-expanded="true" aria-controls="comment-details-${index}" aria-label="Collapse comment" title="Collapse comment">▾</button>
     <input type="checkbox" class="resolve-cb" data-id="${id}" ${checked} title="${resolveTitle}">
     <span class="location">Line ${c.startLine + 1} &middot; <span class="filename">${file}</span> ${anchorWarning}</span>
     <span class="card-meta header-meta">${date}${editedMark}</span>
@@ -297,16 +298,18 @@ function buildCommentCard(c: DisplayedComment): string {
       <button class="btn-icon delete-btn" data-id="${id}" title="Delete">&#10005;</button>
     </div>
   </div>
-  <div class="comment-body" data-id="${id}">
-    <span class="sel-text">&ldquo;${sel}&rdquo;</span>
-    <span class="comment-text" style="${commentTextStyle}">${text}</span>
-    <span class="card-meta body-meta">${date}${editedMark}</span>
-  </div>
-  <div class="edit-area" id="edit-${id}" style="display:none;">
-    <textarea class="draft-input edit-textarea" data-id="${id}" rows="3">${escapeHtml(c.text)}</textarea>
-    <div class="draft-actions">
-      <button class="btn-primary edit-save" data-id="${id}">Save</button>
-      <button class="btn-secondary edit-cancel" data-id="${id}">Cancel</button>
+  <div id="comment-details-${index}">
+    <div class="comment-body" data-id="${id}">
+      <span class="sel-text">&ldquo;${sel}&rdquo;</span>
+      <span class="comment-text" style="${commentTextStyle}">${text}</span>
+      <span class="card-meta body-meta">${date}${editedMark}</span>
+    </div>
+    <div class="edit-area" id="edit-${id}" style="display:none;">
+      <textarea class="draft-input edit-textarea" data-id="${id}" rows="3">${escapeHtml(c.text)}</textarea>
+      <div class="draft-actions">
+        <button class="btn-primary edit-save" data-id="${id}">Save</button>
+        <button class="btn-secondary edit-cancel" data-id="${id}">Cancel</button>
+      </div>
     </div>
   </div>
 </div>`;
@@ -317,7 +320,7 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
   const draftHtml = draft ? buildDraftCard(draft) : '';
   const cardsHtml = comments.length === 0 && !draft
     ? `<div class="empty">No comments yet.<br>Highlight text and press <kbd>Cmd+Alt+M</kbd> to add one.</div>`
-    : comments.map(c => buildCommentCard(c)).join('');
+    : comments.map(buildCommentCard).join('');
   const scopeLabel = panel.scope === 'currentFile' ? 'Current file' : 'Workspace';
   const sortLabel = panel.sort === 'text'
     ? 'Text order'
@@ -569,17 +572,63 @@ function buildPanelHtml(panel: PanelState, draft: Draft | undefined, compactPane
     font-family: var(--vscode-font-family);
   }
   .btn-secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .comment-toggle { flex-shrink: 0; min-width: 16px; }
+  #toggle-all { padding: 2px 6px; white-space: nowrap; }
 </style>
 </head>
 <body data-selected-id="${escapeHtml(selectedId ?? '')}" data-reveal-selection="${revealSelection}"${compactPanel ? ' class="compact-layout"' : ''}>
 <div class="panel-header">
   <h2>Comments (<span id="comment-count">${comments.length}</span>)</h2>
   <span class="panel-mode${panel.fallbackReason ? ' fallback' : ''}"${fallbackTitle}>${scopeLabel} &middot; ${sortLabel}</span>
+  <button id="toggle-all" class="btn-secondary" type="button"${comments.length === 0 ? ' hidden' : ''}>Collapse all</button>
 </div>
 ${draftHtml}
 ${cardsHtml}
 <script>
   const vscodeApi = acquireVsCodeApi();
+  const collapsedIds = new Set(vscodeApi.getState()?.collapsedIds ?? []);
+  const toggleAll = document.getElementById('toggle-all');
+
+  function setCollapsed(toggle, collapsed) {
+    const id = toggle.closest('.card').dataset.id;
+    if (collapsed) collapsedIds.add(id);
+    else collapsedIds.delete(id);
+
+    document.getElementById(toggle.getAttribute('aria-controls')).hidden = collapsed;
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.title = collapsed ? 'Expand comment' : 'Collapse comment';
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.textContent = collapsed ? '▸' : '▾';
+  }
+
+  function updateToggleAll() {
+    const toggles = document.querySelectorAll('.comment-toggle');
+    const anyExpanded = document.querySelector('.comment-toggle[aria-expanded="true"]');
+    toggleAll.hidden = toggles.length === 0;
+    toggleAll.textContent = anyExpanded ? 'Collapse all' : 'Expand all';
+  }
+
+  function saveCollapseState() {
+    vscodeApi.setState({ collapsedIds: [...collapsedIds] });
+    updateToggleAll();
+  }
+
+  document.querySelectorAll('.comment-toggle').forEach(toggle => {
+    const id = toggle.closest('.card').dataset.id;
+    const reveal = document.body.dataset.revealSelection === 'true' && document.body.dataset.selectedId === id;
+    setCollapsed(toggle, collapsedIds.has(id) && !reveal);
+    toggle.addEventListener('click', () => {
+      setCollapsed(toggle, toggle.getAttribute('aria-expanded') === 'true');
+      saveCollapseState();
+    });
+  });
+  toggleAll.addEventListener('click', () => {
+    const collapse = Boolean(document.querySelector('.comment-toggle[aria-expanded="true"]'));
+    document.querySelectorAll('.comment-toggle').forEach(toggle => setCollapsed(toggle, collapse));
+    saveCollapseState();
+  });
+  saveCollapseState();
+
   function selectCard(id, reveal = false) {
     document.querySelectorAll('.card[data-id]').forEach(card => {
       const selected = card.dataset.id === id;
@@ -622,7 +671,8 @@ ${cardsHtml}
 
   // Select the whole card, including clicks on its controls, without reloading the view.
   document.querySelectorAll('.card[data-id]').forEach(card => {
-    card.addEventListener('click', () => {
+    card.addEventListener('click', event => {
+      if (event.target.closest('.comment-toggle')) return;
       selectCard(card.dataset.id);
       vscodeApi.postMessage({ action: 'select', commentId: card.dataset.id });
     }, true);
@@ -653,6 +703,8 @@ ${cardsHtml}
       e.stopPropagation();
       const card = btn.closest('.card');
       card?.remove();
+      collapsedIds.delete(btn.dataset.id);
+      saveCollapseState();
       const count = document.querySelectorAll('.card:not(.draft-card)').length;
       const countEl = document.getElementById('comment-count');
       if (countEl) { countEl.textContent = String(count); }
@@ -682,6 +734,8 @@ ${cardsHtml}
       const editArea = document.getElementById('edit-' + id);
       const commentBody = document.querySelector('.comment-body[data-id="' + id + '"]');
       if (editArea && commentBody) {
+        setCollapsed(btn.closest('.card').querySelector('.comment-toggle'), false);
+        saveCollapseState();
         commentBody.style.display = 'none';
         editArea.style.display = 'block';
         editArea.querySelector('.edit-textarea')?.focus();
